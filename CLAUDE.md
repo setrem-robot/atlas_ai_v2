@@ -32,7 +32,6 @@ desacoplados**: a ponte Bluetooth trouxe um ponto de contato, e ele é o único.
   e não mover nada.
 - **`src/roboteye/web/comandos.py`** — a página do celular assina o mesmo
   barramento só para *mostrar* o que o robô está obedecendo. Lê, não escreve.
-
 - **`src/roboteye/core/telemetriaConversa.py`** — publica, por turno,
   `robo/telemetria/escuta` (aceita, palavras, ms, modelo) e
   `robo/telemetria/ia` (modelo, origem, `ate_falar_s`, `resposta_s`,
