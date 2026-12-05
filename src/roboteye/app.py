@@ -26,6 +26,7 @@ from roboteye.core.events import (
     SpeechStarted,
     ThinkingStarted,
 )
+from roboteye.core.telemetriaConversa import PublicadorMqtt, TelemetriaConversa
 from roboteye.face.app import FaceApp
 from roboteye.hearing import (
     AvisaAoFecharFrase,
@@ -82,6 +83,8 @@ class Application:
     #: Ouve o barramento MQTT pelo switch de IA do app (local/nuvem). None
     #: enquanto a face nao subiu; nasce em `start`.
     controle: ControleRemoto | None = None
+    #: Publica `escuta` e `ia` em robo/telemetria/. Nasce em `start`.
+    telemetria: PublicadorMqtt | None = None
 
     # -- construcao --------------------------------------------------------
     @classmethod
@@ -166,7 +169,26 @@ class Application:
 
         self.abrirOuvidos()
         self.ouvirControle()
+        self.contarConversa()
         self.darBomDia()
+
+    def contarConversa(self) -> None:
+        """Publica como a escuta e a IA se sairam em cada turno (sem o texto)."""
+        if self.telemetria is not None:
+            return
+        web, ouvir, llm = self.settings.web, self.settings.hearing, self.llm
+        self.telemetria = PublicadorMqtt(host=web.mqttHost, port=web.mqttPort)
+
+        def origem() -> str | None:
+            usandoRede = getattr(llm, "usingPrimary", None)
+            return None if usandoRede is None else ("pc" if usandoRede else "pi")
+
+        TelemetriaConversa(
+            self.telemetria,
+            modeloIa=self.settings.llm.model,
+            modeloEscuta=ouvir.voskModel if ouvir.backend == "vosk" else ouvir.backend,
+            origemIa=origem,
+        ).ligar(self.bus)
 
     def ouvirControle(self) -> None:
         """Passa a ouvir o switch de IA do app pelo barramento MQTT.
@@ -448,6 +470,9 @@ class Application:
         if self.controle is not None:
             self.controle.fechar()
             self.controle = None
+        if self.telemetria is not None:
+            self.telemetria.fechar()
+            self.telemetria = None
         if self.ears is not None:
             self.ears.close()
         self.assistant.close()
