@@ -33,7 +33,13 @@ desacoplados**: a ponte Bluetooth trouxe um ponto de contato, e ele é o único.
 - **`src/roboteye/web/comandos.py`** — a página do celular assina o mesmo
   barramento só para *mostrar* o que o robô está obedecendo. Lê, não escreve.
 
-Fora esses dois, `src/roboteye/` não conhece MQTT, serial nem GPIO — e a
+- **`src/roboteye/core/telemetriaConversa.py`** — publica, por turno,
+  `robo/telemetria/escuta` (aceita, palavras, ms, modelo) e
+  `robo/telemetria/ia` (modelo, origem, `ate_falar_s`, `resposta_s`,
+  palavras). Só números, nunca o texto falado. O bridge do Mosquitto e o
+  ingestor da nuvem já levam qualquer `robo/telemetria/<tipo>`.
+
+Fora esses três, `src/roboteye/` não conhece MQTT, serial nem GPIO — e a
 `Assistant` de `core/assistant.py` continua sendo um "orquestrador" só no
 sentido comum da palavra (liga LLM + memória + voz), sem relação com o
 repositório de mesmo nome.
