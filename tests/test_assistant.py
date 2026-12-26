@@ -397,6 +397,13 @@ class TestConversationMemory:
 
         assert conteudos == ["segunda", "terceira"]
 
+    def testHistoricoZeroAindaLevaAPergunta(self) -> None:
+        memory = ConversationMemory("sistema", maxMessages=0)
+        memory.addAssistant("resposta velha")
+        memory.addUser("pergunta")
+
+        assert [m.content for m in memory.buildPrompt()[1:]] == ["pergunta"]
+
     def testMensagensVaziasSaoIgnoradas(self) -> None:
         memory = ConversationMemory("sistema")
         memory.addUser("   ")

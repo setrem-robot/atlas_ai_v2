@@ -60,7 +60,8 @@ class ConversationMemory:
 
     def __init__(self, systemPrompt: str, *, maxMessages: int = 8) -> None:
         self.system = ChatMessage(role="system", content=systemPrompt)
-        self.history: deque[ChatMessage] = deque(maxlen=maxMessages)
+        # Zero e "sem memoria", e nao "sem pergunta": a ultima mensagem sempre fica.
+        self.history: deque[ChatMessage] = deque(maxlen=max(1, maxMessages))
         self.lock = threading.Lock()
 
     def addUser(self, text: str) -> None:
