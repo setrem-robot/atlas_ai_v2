@@ -63,3 +63,14 @@ def testPinRecusadoVoltaParaAEntradaEParaDeConsultar(rodar) -> None:
     assert fim["relogios"] == 0
     assert fim["vistos"]["entrada"]["escondido"] is False
     assert fim["vistos"]["conteudo"]["escondido"] is True
+
+
+def testListaSemValorDizQueValeOPadrao(rodar) -> None:
+    """Sem valor no `.env`, as listas ficavam em branco, sem dizer o que vale."""
+    opcao = '<option value="">padrão do robô</option>'
+    vistos = rodar("salvar")["vistos"]
+    for campo in ("ROBOTEYE_VOICE", "ROBOTEYE_PERSONA"):
+        assert vistos[campo]["html"] == opcao
+    for campo in ("HEARING_MODEL_SIZE", "FACE_QUALITY", "FACE_FULLSCREEN"):
+        lista = PAGE.split(f'<select id="ROBOTEYE_{campo}">')[1].split("</select>")[0]
+        assert lista.strip().startswith(opcao)

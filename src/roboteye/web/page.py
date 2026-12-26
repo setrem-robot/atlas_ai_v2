@@ -285,6 +285,7 @@ PAGE = """<!doctype html>
         <legend>Escuta</legend>
         <label for="ROBOTEYE_HEARING_MODEL_SIZE">Reconhecimento de fala</label>
         <select id="ROBOTEYE_HEARING_MODEL_SIZE">
+          <option value="">padrão do robô</option>
           <option value="tiny">rápido (tiny) — ~0,9 s</option>
           <option value="base">preciso (base) — ~1,9 s</option>
           <option value="small">mais preciso (small) — pesado no Pi</option>
@@ -298,11 +299,13 @@ PAGE = """<!doctype html>
         <input id="ROBOTEYE_EYE_COLOR" placeholder="#04C9FD">
         <label for="ROBOTEYE_FACE_QUALITY">Qualidade do desenho</label>
         <select id="ROBOTEYE_FACE_QUALITY">
+          <option value="">padrão do robô</option>
           <option value="auto">auto</option><option value="low">baixa</option>
           <option value="medium">média</option><option value="high">alta</option>
         </select>
         <label for="ROBOTEYE_FACE_FULLSCREEN">Tela cheia</label>
         <select id="ROBOTEYE_FACE_FULLSCREEN">
+          <option value="">padrão do robô</option>
           <option value="true">sim</option><option value="false">não</option>
         </select>
       </fieldset>
@@ -360,22 +363,22 @@ async function entrar() {
   catch (e) { mostrar("erroPin", e.message, "ruim"); }
 }
 
+// Sem valor no .env vale o padrao do robo; escolher esta opcao grava vazio.
+const PADRAO = '<option value="">padrão do robô</option>';
 async function carregar() {
   const estado = await api("/api/state");
-  const voz = $("ROBOTEYE_VOICE"); voz.innerHTML = "";
+  const voz = $("ROBOTEYE_VOICE"); voz.innerHTML = PADRAO;
   for (const v of estado.vozes) {
     const o = document.createElement("option");
     o.value = v.key; o.textContent = v.descricao + (v.online ? "  (nuvem)" : "");
     voz.append(o);
   }
-  const persona = $("ROBOTEYE_PERSONA"); persona.innerHTML = "";
+  const persona = $("ROBOTEYE_PERSONA"); persona.innerHTML = PADRAO;
   for (const p of estado.personas) { const o = document.createElement("option"); o.value = p; o.textContent = p; persona.append(o); }
   pintarFalas(estado.conversa);
   $("blocoAtualizar").style.display = estado.atualizacao && estado.atualizacao.disponivel ? "" : "none";
   if (!RELOGIOS.length) RELOGIOS.push(setInterval(atualizarConversa, 3000), setInterval(atualizarPainel, 2000));
   for (const campo of CAMPOS) {
-    // Sem valor no .env o campo fica em branco: mostrar a primeira opcao da lista
-    // seria dizer que e ela que vale, e salvar a gravaria.
     $(campo).value = estado.config[campo] || "";
     SALVO[campo] = $(campo).value.trim();
   }

@@ -210,6 +210,20 @@ class TestServidor:
         assert status == 200 and dados["salvo"] == 1
         assert envfile.read(env)["ROBOTEYE_VOICE"] == "dora"
 
+    def testEscolherOPadraoDoRoboValeOPadrao(self, servidor: str, env: Path) -> None:
+        """A página manda vazio quando a pessoa escolhe "padrão do robô"."""
+        padrao = validate(env.parent / "outro.env")
+        campos = ("VOICE", "PERSONA", "HEARING_MODEL_SIZE", "FACE_QUALITY", "FACE_FULLSCREEN")
+        status, _ = self.pedir(servidor, "/api/config", {f"ROBOTEYE_{c}": "" for c in campos})
+        assert status == 200
+        agora = validate(env)
+        assert (agora.voice, agora.hearing, agora.face) == (
+            padrao.voice,
+            padrao.hearing,
+            padrao.face,
+        )
+        assert agora.llm.persona == padrao.llm.persona
+
     def testConfiguracaoInvalidaEDesfeita(self, servidor: str, env: Path) -> None:
         """Salvar algo inválido só apareceria no próximo arranque, longe daqui."""
         self.pedir(servidor, "/api/config", {"ROBOTEYE_VOICE": "dora"})
