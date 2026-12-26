@@ -45,6 +45,11 @@ logger = getLogger(__name__)
 ESQUECER_APOS_S = 120.0
 
 
+#: Dita quando o modelo falha antes da primeira frase.
+FALHOU = "Não consegui responder agora. Pode repetir?"
+FALHOU_EN = "I couldn't answer that. Could you say it again?"
+
+
 class Assistant:
     """Consome mensagens do usuario e produz resposta falada."""
 
@@ -86,6 +91,8 @@ class Assistant:
         #: entrariam na fila ja limpa, por cima da resposta nova.
         self.turno = 0
         self.turnoLock = threading.RLock()
+        #: O que ja foi dito no turno em curso; sobrevive a um erro no meio dele.
+        self.spoken: list[str] = []
         self.thread: threading.Thread | None = None
         self.busy = threading.Event()
         self.closing = threading.Event()
@@ -251,8 +258,10 @@ class Assistant:
                 respondeu = True
             except LLMError as exc:
                 self.report(exc, source="llm")
+                self.fecharTurnoQueFalhou(turno)
             except Exception as exc:
                 self.report(exc, source="assistant")
+                self.fecharTurnoQueFalhou(turno)
             finally:
                 self.busy.clear()
 
@@ -264,9 +273,31 @@ class Assistant:
             # do `busy`, para não calar o "Oi?" de quem chama nesse meio-tempo;
             # e só se ninguém já perguntou de novo, que aí é ela que aquece.
             if respondeu and self.inbox.empty():
-                self.llm.warmConversation(self.memoryStore.buildNextPrefix())
+                try:
+                    self.llm.warmConversation(self.memoryStore.buildNextPrefix())
+                except Exception as exc:
+                    # So um adiantamento: sem ele a proxima resposta demora mais.
+                    # Solto, o erro matava esta thread e ela nao respondia mais.
+                    logger.warning("nao consegui aquecer a conversa: %s", exc)
 
         logger.debug("assistente encerrado")
+
+    def fecharTurnoQueFalhou(self, turno: int) -> None:
+        """Fecha a resposta interrompida por erro, na voz e no historico.
+
+        A pergunta sem resposta ficava no historico, e a seguinte ia ao modelo
+        com duas perguntas coladas. Depois de `report`, que reabre o microfone:
+        a fala daqui o pausa de novo.
+        """
+        if self.closing.is_set():
+            return
+        if self.spoken:
+            self.memoryStore.addAssistant(" ".join(self.spoken))
+        else:
+            fala = FALHOU if self.piadas else FALHOU_EN
+            self.memoryStore.addAssistant(fala)
+            self.dizer(fala, turno)
+        self.speaker.endTurn()
 
     def report(self, exc: Exception, *, source: str) -> None:
         """Registra uma falha do turno, exceto quando ela vem do encerramento."""
@@ -294,6 +325,7 @@ class Assistant:
     def handleTurn(self, message: str, turno: int | None = None) -> None:
         if turno is None:
             turno = self.turno
+        self.spoken = []
         logger.info("usuario: %s", truncate(message))
         agora = time.monotonic()
         if self.ultimoTurno is not None and agora - self.ultimoTurno > self.esquecerAposS:
@@ -326,7 +358,7 @@ class Assistant:
 
         self.bus.publish(ThinkingStarted())
 
-        spoken: list[str] = []
+        spoken = self.spoken
         ditas: set[str] = set()
         tokens = pararNoLaco(
             self.enquantoVale(self.llm.streamReply(self.memoryStore.buildPrompt()), turno)

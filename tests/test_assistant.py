@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
+from roboteye.core.assistant import FALHOU
 from roboteye.core.events import (
     AssistantReply,
     ErrorOccurred,
@@ -183,6 +184,64 @@ class TestAssistant:
         assistant.interrupt()
 
         assert sink.stops >= 1
+
+
+class LLMQueCai:
+    """Falha na primeira pergunta, depois de `antes`; responde na segunda."""
+
+    name = "cai"
+
+    def __init__(self, antes: str = "", aquecer: Exception | None = None) -> None:
+        self.antes = antes
+        self.aquecer = aquecer
+        self.prompts: list[list[str]] = []
+
+    def streamReply(self, messages):
+        self.prompts.append([m.role for m in messages])
+        if len(self.prompts) == 1 and self.aquecer is None:
+            yield self.antes
+            raise LLMError("caiu")
+        yield "Agora a resposta saiu inteira."
+
+    def warmConversation(self, messages) -> None:
+        if self.aquecer:
+            raise self.aquecer
+
+    def isAvailable(self) -> bool:
+        return True
+
+    def close(self) -> None: ...
+
+
+class TestFalhaDoModelo:
+    def testFalhaEDitaENaoDeixaPerguntaSemResposta(self, makeAssistant, recorder) -> None:
+        llm = LLMQueCai()
+        assistant, memory = makeAssistant(llm, language="pt")
+
+        assistant.submit("o que é um bit")
+        assert recorder.waitFor(SpeechFinished, timeout=10)
+        assert memory.buildPrompt()[-1].content == FALHOU
+
+        assistant.submit("o que é um byte")
+        assert recorder.waitFor(AssistantReply, timeout=10)
+        assert llm.prompts[1] == ["system", "user", "assistant", "user"]
+
+    def testFalhaNoMeioGuardaOQueFoiDito(self, makeAssistant, recorder) -> None:
+        assistant, memory = makeAssistant(
+            LLMQueCai("Um bit vale zero ou um, e nada alem disso. E um "), language="pt"
+        )
+
+        assistant.submit("o que é um bit")
+
+        assert recorder.waitFor(SpeechFinished, timeout=10)
+        assert memory.buildPrompt()[-1].content == "Um bit vale zero ou um, e nada alem disso."
+
+    def testErroAoAquecerNaoMataAConversa(self, makeAssistant, recorder) -> None:
+        assistant, _ = makeAssistant(LLMQueCai(aquecer=RuntimeError("fechado")), language="pt")
+        assistant.submit("o que é um bit")
+        assert recorder.waitFor(AssistantReply, timeout=10)
+        time.sleep(0.2)
+        assert assistant.thread is not None and assistant.thread.is_alive()
 
 
 class LLMLento:
