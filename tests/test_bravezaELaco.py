@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from roboteye.core.braveza import _BRAVA, _MUITO_BRAVA, _PERDOA, Braveza
 from roboteye.core.text import cortarLaco, pararNoLaco
 
@@ -76,3 +78,11 @@ def test_parar_no_laco_deixa_duas_citacoes() -> None:
         "O curso de Engenharia de Computação é ótimo. A Engenharia de Computação forma gente."
     )
     assert "".join(pararNoLaco(iter(resposta.split(" ")))) == "".join(resposta.split(" "))
+
+
+def test_falas_prontas_nao_marcam_genero() -> None:
+    from roboteye.core.neutroPt import neutralize
+
+    for fala in (*_BRAVA, *_MUITO_BRAVA, *_PERDOA):
+        assert neutralize(fala) == fala
+        assert not re.search(r"\b(xingad|chatead|brav|desculpad)[ao]\b", fala.lower()), fala

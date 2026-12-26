@@ -91,7 +91,8 @@ RISADA = re.compile(
 )
 
 _BRAVA = re.compile(
-    r"\b(respeito|grosseria|nao gostei|xing\w*|ofens\w*|mal educad[ao]|fiquei chatead[ao])\b"
+    r"\b(respeito|grosseria|nao gostei|xing\w*|ofens\w*|mal educad[ao]"
+    r"|fiquei chatead[ao]|me chateou|me irritei)\b"
 )
 _CONFUSA = re.compile(r"\b(nao entendi|pode repetir|como assim)\b")
 _TRISTE = re.compile(

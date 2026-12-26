@@ -18,20 +18,20 @@ from roboteye.core.humor import simplificar, xingou
 _BRAVA = (
     "Ei, não gostei disso. Me trata com respeito.",
     "Opa, mais respeito comigo! Eu não te xinguei.",
-    "Que grosseria. Estou aqui para ajudar, não para ser xingada.",
+    "Que grosseria. Estou aqui para ajudar, não para ouvir ofensa.",
     "Isso foi feio. Se quiser conversar, fala direito comigo.",
     "Não precisa ofender. Educação não custa nada.",
-    "Fiquei chateada com isso. Vamos manter o respeito?",
+    "Isso me chateou. Vamos manter o respeito?",
 )
 #: Do terceiro xingamento seguido em diante: a face vira "monstro", a fala sobe o tom.
 _MUITO_BRAVA = (
     "Chega! Já pedi respeito. Assim eu não converso.",
-    "De novo? Agora fiquei brava de verdade. Respeito, por favor!",
+    "De novo? Agora me irritei de verdade. Respeito, por favor!",
     "Para com isso! Xingar não vai te levar a lugar nenhum comigo.",
 )
 _PERDOA = (
     "Tudo bem, desculpas aceitas. Vamos recomeçar?",
-    "Está desculpado. Em que posso ajudar?",
+    "Sem problema, passou. Em que posso ajudar?",
     "Ok, passou. Agora me pergunta algo legal!",
 )
 _DESCULPA = re.compile(r"\b(desculp\w*|perdao|foi mal|sinto muito)\b")
