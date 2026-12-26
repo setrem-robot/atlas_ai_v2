@@ -149,7 +149,9 @@ class TestFilaSemBroker:
 
     @pytest.fixture
     def entrega(self) -> EntregaMqtt:
-        mqtt = pytest.importorskip("paho.mqtt.client")
+        # Sem `importorskip`: sem o paho estes testes falham, em vez de sumir.
+        import paho.mqtt.client as mqtt
+
         entrega = EntregaMqtt()
         # O paho de verdade, sem conectar: é ele que decide o que fica na fila.
         entrega.cliente = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)

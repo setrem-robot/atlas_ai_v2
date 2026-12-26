@@ -72,6 +72,8 @@ ble = [
     "paho-mqtt>=2.1",
 ]
 dev = [
+    # Os testes da ponte usam a fila do paho de verdade (o mesmo do extra `ble`).
+    "paho-mqtt>=2.1",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "ruff>=0.6",
