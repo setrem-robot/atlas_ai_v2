@@ -198,6 +198,8 @@ def numerosEm(texto: str) -> set[int]:
 
     "vinte e quatro" é só 24, e não também 20 e 4; "3,5" não é nenhum.
     """
+    # Sem acento, o verbo "é" viraria o "e" de "duzentos e vinte".
+    texto = re.sub(r"\bé\b", "eh", unicodedata.normalize("NFC", texto.lower()))
     texto = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", simples(texto))
     palavras = re.findall(r"\d+(?:[.,]\d+)?|[a-z]+|[.,;:!?]", texto)
     achados, i = set(), 0
