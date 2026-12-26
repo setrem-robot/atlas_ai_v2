@@ -307,6 +307,17 @@ class TestInterrupcao:
         assert not [f for f in ditas if "Segunda" in f or "Terceira" in f]
         assert len(recorder.ofType(AssistantReply)) == 1
 
+    def testPerguntaInterrompidaAntesDaRespostaNaoColaNaSeguinte(
+        self, makeAssistant, makeLlm
+    ) -> None:
+        for velha in ("pergunta velha", "quanto é dois mais dois"):  # pelo modelo e pronta
+            llm = makeLlm("Uma resposta suficientemente longa para o teste.")
+            assistant, _ = makeAssistant(llm, language="pt")
+            assistant.handleTurn(velha, assistant.turno - 1)  # o turno ja foi cancelado
+            assistant.handleTurn("pergunta nova")
+
+            assert [m.content for m in llm.prompts[-1][1:]] == ["pergunta nova"], velha
+
     def testInterruptParaDeFalarAResposta(self, makeAssistant, monkeypatch) -> None:
         llm = LLMLento()
         assistant, _ = makeAssistant(llm)

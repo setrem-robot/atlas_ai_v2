@@ -76,6 +76,15 @@ class ConversationMemory:
         with self.lock:
             self.history.append(message)
 
+    def esquecerPergunta(self) -> None:
+        """Tira a ultima pergunta, que ficou sem resposta.
+
+        Guardada, a seguinte iria ao modelo colada nela: duas perguntas juntas.
+        """
+        with self.lock:
+            if self.history and self.history[-1].role == "user":
+                self.history.pop()
+
     def buildPrompt(self) -> list[ChatMessage]:
         """Mensagens a enviar ao modelo: prompt de sistema + historico.
 

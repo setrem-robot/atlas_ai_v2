@@ -354,6 +354,7 @@ class Assistant:
             # antes de rir de uma piada desmancharia a graca. O microfone pausa
             # do mesmo jeito, no `SpeechStarted` da fala.
             if not self.dizer(pronta, turno):
+                self.memoryStore.esquecerPergunta()
                 return
             self.memoryStore.addAssistant(pronta)
             self.bus.publish(AssistantReply(text=pronta))
@@ -393,6 +394,8 @@ class Assistant:
             spoken.append(sentence)
 
         reply = " ".join(spoken).strip()
+        if not reply:
+            self.memoryStore.esquecerPergunta()
         if self.cancelado(turno):
             # O que ela chegou a dizer fica no historico; nao vira resposta na
             # tela, que ja espera a da pergunta nova.
