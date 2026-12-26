@@ -349,6 +349,17 @@ class TestConversationMemory:
             memory.addUser("a próxima")
             assert memory.buildPrompt()[: len(prefixo)] == prefixo, trocas
 
+    def testJanelaCheiaNaoComecaPelaRespostaDaPerguntaQueSaiu(self) -> None:
+        memory = ConversationMemory("sistema", maxMessages=4)
+        for i in range(3):
+            memory.addUser(f"pergunta {i}")
+            memory.addAssistant(f"resposta {i}")
+        memory.addUser("a próxima")
+
+        papeis = [m.role for m in memory.buildPrompt()]
+
+        assert papeis == ["system", "user", "assistant", "user"]
+
     def testPromptComecaComAMensagemDeSistema(self) -> None:
         memory = ConversationMemory("seja breve")
         memory.addUser("olá")

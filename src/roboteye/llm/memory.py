@@ -10,6 +10,7 @@ import threading
 from collections import deque
 from collections.abc import Iterable
 from datetime import date
+from itertools import dropwhile
 
 from roboteye.llm.base import ChatMessage
 
@@ -44,6 +45,16 @@ def hojePorExtenso(dia: date | None = None) -> str:
     return f"Hoje e {_DIAS[d.weekday()]}, {d.day} de {_MESES[d.month - 1]} de {d.year}."
 
 
+def semRespostaOrfa(historico: Iterable[ChatMessage]) -> list[ChatMessage]:
+    """O historico a partir da primeira pergunta.
+
+    A janela cheia empurra para fora a pergunta mais antiga e deixa a resposta
+    dela na frente: uma conversa que comeca pela resposta, forma que o treino
+    nunca mostrou ao modelo.
+    """
+    return list(dropwhile(lambda m: m.role == "assistant", historico))
+
+
 class ConversationMemory:
     """Historico limitado de mensagens, seguro entre threads."""
 
@@ -72,7 +83,7 @@ class ConversationMemory:
         """
         sistema = ChatMessage(role="system", content=f"{self.system.content}\n\n{hojePorExtenso()}")
         with self.lock:
-            return [sistema, *self.history]
+            return [sistema, *semRespostaOrfa(self.history)]
 
     def buildNextPrefix(self) -> list[ChatMessage]:
         """O começo do prompt da próxima pergunta, antes de ela chegar.
@@ -82,8 +93,10 @@ class ConversationMemory:
         que a pergunta seguinte não tem, e o modelo releria tudo depois do system.
         """
         prompt = self.buildPrompt()
-        cheio = self.history.maxlen is not None and len(prompt) - 1 >= self.history.maxlen
-        return [prompt[0], *prompt[2:]] if cheio else prompt
+        with self.lock:
+            historico = list(self.history)
+            cheio = len(historico) == self.history.maxlen
+        return [prompt[0], *semRespostaOrfa(historico[1:] if cheio else historico)]
 
     def clear(self) -> None:
         with self.lock:
