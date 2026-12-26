@@ -26,7 +26,8 @@ TOPICO_ENTRADA = "robo/comando/entrada"
 
 def ehMovimento(comando: dict) -> bool:
     """Se o comando poe (ou mantem) o robo andando. Parar nao conta."""
-    if "cmd" in comando:
+    # `cmd` nulo e como se nao viesse: e assim que o roteador le.
+    if comando.get("cmd") is not None:
         return str(comando["cmd"]).upper() != "S"
     if comando.get("tipo") != "motor" or comando.get("acao") == "parar":
         return False

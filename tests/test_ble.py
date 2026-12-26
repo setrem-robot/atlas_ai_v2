@@ -179,6 +179,7 @@ class TestFilaSemBroker:
             {"cmd": "S"},
             {"cmd": "s"},
             {"tipo": "parada_emergencia"},
+            {"cmd": None, "tipo": "parada_emergencia"},
             {"tipo": "motor", "acao": "parar"},
             {"tipo": "motor", "acao": "mover", "linear": 0, "angular": 0},
             {"tipo": "ia", "modo": "local"},
