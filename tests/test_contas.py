@@ -110,6 +110,7 @@ def test_metade_dobro_e_porcentagem(pergunta: str, resultado: str) -> None:
         "quanto é 999999999 ao cubo",  # a voz nao tem nome para isto
         "metade de mim quer ir",
         "raiz quadrada de -9",  # respondia 3
+        "2² mais 3",  # levantava ValueError
         "como calcular 10 por cento de 200",
     ],
 )

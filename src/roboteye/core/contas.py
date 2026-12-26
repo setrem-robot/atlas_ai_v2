@@ -102,7 +102,7 @@ def numero(texto: str) -> int | None:
     "dois mais dois é quatro" virar 2 + 6.
     """
     palavras = texto.split()
-    if len(palavras) == 1 and palavras[0].isdigit():
+    if len(palavras) == 1 and palavras[0].isdecimal():  # "2²" passa no isdigit e quebra o int
         return int(palavras[0]) if len(palavras[0]) <= _MAX_DIGITOS else None
     total = atual = 0
     #: O proximo valor tem de ser menor que isto: 100 depois da centena, 10
