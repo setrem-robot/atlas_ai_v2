@@ -20,7 +20,7 @@ PAGE = """<!doctype html>
 <style>
   :root {
     --fundo:#090d14; --cartao:#141b26; --cartao2:#1b2432; --borda:#27313f;
-    --texto:#eaf0f8; --fraco:#9aa8bc; --apagado:#64748b;
+    --texto:#eaf0f8; --fraco:#9aa8bc; --apagado:#7c8ca3;
     --olho:#04c9fd; --olho-suave:#04c9fd1f; --olho-escuro:#04121a;
     --ok:#3ddc84; --erro:#ff6b6b; --aviso:#ffc857;
     --r:16px;
