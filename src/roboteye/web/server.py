@@ -261,7 +261,8 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
             alguem sem PIN de encher a memoria do robo.
             """
             tamanho = self.headers.get("Content-Length") or "0"
-            if not tamanho.isdecimal() or int(tamanho) > CORPO_MAXIMO:
+            # O `len` antes: o `int` levanta ValueError acima de 4300 digitos.
+            if not tamanho.isdecimal() or len(tamanho) > 9 or int(tamanho) > CORPO_MAXIMO:
                 self.close_connection = True
                 self.json(413, {"erro": "pedido grande demais ou sem tamanho valido"})
                 return None

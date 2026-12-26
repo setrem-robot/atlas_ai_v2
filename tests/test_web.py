@@ -174,7 +174,7 @@ class TestServidor:
             conexao.sendall(f"POST /api/config HTTP/1.1\r\n{cabecalho}\r\n\r\n".encode())
             return conexao.recv(200)
 
-    @pytest.mark.parametrize("tamanho", ["99999999", "-1", "abc"])
+    @pytest.mark.parametrize("tamanho", ["99999999", "-1", "abc", "9" * 5000])
     def testCorpoGiganteERecusadoSemEsperarPorEle(self, servidor: str, tamanho: str) -> None:
         """AT-13: sem PIN, um `Content-Length` enorme prendia uma thread e memória."""
         assert b" 413 " in self.bruto(servidor, f"Content-Length: {tamanho}")
