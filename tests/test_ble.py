@@ -143,6 +143,48 @@ class TestDoisCelulares:
         assert recebidos == [{"tipo": "parada_emergencia"}, {"cmd": "S"}]
 
 
+class TestFilaSemBroker:
+    """Com o broker fora, comando velho não pode ficar guardado para depois."""
+
+    @pytest.fixture
+    def entrega(self) -> EntregaMqtt:
+        mqtt = pytest.importorskip("paho.mqtt.client")
+        entrega = EntregaMqtt()
+        # O paho de verdade, sem conectar: é ele que decide o que fica na fila.
+        entrega.cliente = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        return entrega
+
+    def guardados(self, entrega: EntregaMqtt) -> list[dict]:
+        return [json.loads(m.payload) for m in entrega.cliente._out_messages.values()]
+
+    @pytest.mark.parametrize(
+        "comando",
+        [
+            {"cmd": "F"},
+            {"tipo": "motor", "acao": "frente", "velocidade": 80},
+            {"tipo": "motor", "acao": "mover", "linear": 0.8, "angular": 0},
+        ],
+    )
+    def testMovimentoNaoFicaGuardado(self, entrega: EntregaMqtt, comando: dict) -> None:
+        entrega(comando)
+        assert self.guardados(entrega) == []
+
+    @pytest.mark.parametrize(
+        "comando",
+        [
+            {"cmd": "S"},
+            {"cmd": "s"},
+            {"tipo": "parada_emergencia"},
+            {"tipo": "motor", "acao": "parar"},
+            {"tipo": "motor", "acao": "mover", "linear": 0, "angular": 0},
+            {"tipo": "ia", "modo": "local"},
+        ],
+    )
+    def testParadaESwitchDeIaChegamNaVolta(self, entrega: EntregaMqtt, comando: dict) -> None:
+        entrega(comando)
+        assert self.guardados(entrega) == [comando]
+
+
 class TestLogSemConteudo:
     def testNemLinhaInvalidaNemComandoVaoParaOLog(self, ponte: PonteBLE, monkeypatch) -> None:
         avisos: list[str] = []

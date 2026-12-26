@@ -23,6 +23,16 @@ logger = getLogger(__name__)
 TOPICO_ENTRADA = "robo/comando/entrada"
 
 
+def ehMovimento(comando: dict) -> bool:
+    """Se o comando poe (ou mantem) o robo andando. Parar nao conta."""
+    if "cmd" in comando:
+        return str(comando["cmd"]).upper() != "S"
+    if comando.get("tipo") != "motor" or comando.get("acao") == "parar":
+        return False
+    parado = not comando.get("linear") and not comando.get("angular")
+    return not (comando.get("acao") == "mover" and parado)
+
+
 class EntregaMqtt:
     """Publica no broker local o que chegou pelo Bluetooth."""
 
@@ -64,9 +74,14 @@ class EntregaMqtt:
         if self.cliente is None:
             logger.warning("sem conexao com o broker; comando descartado: %s", rotulo(comando))
             return
-        # QoS 1: um comando de direcao perdido e o robo seguindo em frente
-        # quando alguem mandou parar.
-        self.cliente.publish(self.topico, json.dumps(comando), qos=1)
+        # Movimento em QoS 0: sem broker, o paho o descarta em vez de guardar.
+        # Guardado, um "frente" de minutos atras era entregue quando o broker
+        # voltava, e o robo andava sozinho. Perder um nao faz falta: o app o
+        # repete a cada 300 ms com o dedo no botao.
+        #
+        # O resto vai em QoS 1. Uma parada perdida e o robo seguindo em frente,
+        # e entregue atrasada ela so para quem ja devia estar parado.
+        self.cliente.publish(self.topico, json.dumps(comando), qos=0 if ehMovimento(comando) else 1)
 
 
 def rotulo(comando: dict) -> str:
