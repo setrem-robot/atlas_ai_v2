@@ -326,6 +326,7 @@ PAGE = """<!doctype html>
 <script>
 let PIN = "";
 let PENSANDO = false;
+const SALVO = {};  // o que o robo tem gravado, para enviar so o que mudou
 const $ = (id) => document.getElementById(id);
 const CAMPOS = ["ROBOTEYE_OLLAMA_HOST","ROBOTEYE_LLM_MODEL","ROBOTEYE_PERSONA","ROBOTEYE_VOICE",
                 "ROBOTEYE_VOICE_FALLBACK","ROBOTEYE_VOICE_GAIN","ROBOTEYE_HEARING_MODEL_SIZE",
@@ -367,7 +368,12 @@ async function carregar() {
   if (!window._relogioControle) window._relogioControle = setInterval(async () => {
     try { pintarControle((await api("/api/robo")).controle); } catch (e) {}
   }, 2000);
-  for (const campo of CAMPOS) { if (estado.config[campo]) $(campo).value = estado.config[campo]; }
+  for (const campo of CAMPOS) {
+    // Sem valor no .env o campo fica em branco: mostrar a primeira opcao da lista
+    // seria dizer que e ela que vale, e salvar a gravaria.
+    $(campo).value = estado.config[campo] || "";
+    SALVO[campo] = $(campo).value.trim();
+  }
 }
 
 /* ---------- conversa ---------- */
@@ -496,10 +502,16 @@ async function testarVoz() {
   try { const r = await api("/api/test/voice", {}); mostrar("resVoz", r.ok ? `falou com a voz ${r.voz}` : "nao saiu audio", r.ok ? "ok" : "ruim"); }
   catch (e) { mostrar("resVoz", e.message, "ruim"); }
 }
-function coletar() { const dados = {}; for (const campo of CAMPOS) dados[campo] = $(campo).value.trim(); return dados; }
+function coletar() {
+  const dados = {};
+  for (const campo of CAMPOS) { const v = $(campo).value.trim(); if (v !== SALVO[campo]) dados[campo] = v; }
+  return dados;
+}
 async function salvar() {
   mostrar("resSalvar", "salvando...", "neutro");
-  try { await api("/api/config", coletar()); mostrar("resSalvar", "salvo. reinicie o robo para valer.", "ok"); return true; }
+  const mudou = coletar();
+  if (!Object.keys(mudou).length) { mostrar("resSalvar", "nada mudou.", "neutro"); return true; }
+  try { await api("/api/config", mudou); Object.assign(SALVO, mudou); mostrar("resSalvar", "salvo. reinicie o robo para valer.", "ok"); return true; }
   catch (e) { mostrar("resSalvar", e.message, "ruim"); return false; }
 }
 async function reiniciar() {
