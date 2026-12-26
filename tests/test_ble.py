@@ -6,6 +6,8 @@ pelo BLE, que e logica pura — a mesma que o firmware do ESP32 fazia em C++.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, PonteBLE
@@ -110,6 +112,33 @@ class TestQuandoOCelularSome:
         ponte.aoConectar()
         escrever(ponte, b'"F"}\n')
         assert {"cmd": "F"} not in recebidos
+
+
+class TestDoisCelulares:
+    """O BlueZ aceita mais de um celular, e cada um manda as suas linhas."""
+
+    A = {"device": "/org/bluez/hci0/dev_AA_AA_AA_AA_AA_AA"}
+    B = {"device": "/org/bluez/hci0/dev_BB_BB_BB_BB_BB_BB"}
+
+    def testMeiaLinhaDeUmNaoEstragaAParadaDoOutro(self, ponte, recebidos) -> None:
+        ponte.aoReceber(b'{"tipo":"mot', self.B)
+        ponte.aoReceber(b'{"tipo":"parada_emergencia"}\n', self.A)
+        ponte.aoReceber(b'or"}\n', self.B)
+        assert recebidos == [{"tipo": "parada_emergencia"}, {"tipo": "motor"}]
+
+    def testUmConectarNaoApagaALinhaDoOutro(self, ponte, recebidos) -> None:
+        ponte.aoReceber(b'{"cmd":', self.A)
+        ponte.aoConectar(SimpleNamespace(address="BB:BB:BB:BB:BB:BB"))
+        ponte.aoReceber(b'"S"}\n', self.A)
+        assert recebidos == [{"cmd": "S"}]
+
+    def testDesconectarDescartaSoASobraDele(self, ponte, recebidos) -> None:
+        ponte.aoReceber(b'{"cmd":', self.A)
+        ponte.aoReceber(b'{"cmd":', self.B)
+        ponte.aoDesconectar("00:00:00:00:00:00", "AA:AA:AA:AA:AA:AA")
+        ponte.aoReceber(b'"F"}\n', self.A)
+        ponte.aoReceber(b'"S"}\n', self.B)
+        assert recebidos == [{"tipo": "parada_emergencia"}, {"cmd": "S"}]
 
 
 class TestPacoteDeAnuncio:

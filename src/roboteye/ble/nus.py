@@ -33,6 +33,16 @@ NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"  # o robo notifica aqui
 MAX_LINHA = 512
 
 
+def enderecoDe(origem) -> str:
+    """O endereco do celular, venha ele como o bluezero quiser entregar.
+
+    Na escrita vem o caminho do D-Bus (`/org/bluez/hci0/dev_AA_BB...`); na
+    conexao, um objeto com `address`; na desconexao, o endereco em texto.
+    """
+    texto = str(getattr(origem, "address", origem) or "")
+    return texto.rsplit("dev_", 1)[-1].replace("_", ":").upper()
+
+
 def dadosDeAnuncio(uuid: str) -> str:
     """Monta o pacote de anuncio com o UUID do servico, em hexadecimal.
 
@@ -125,7 +135,9 @@ class PonteBLE:
         self.entregar = entregar
         self.nome = nome
         self.adapter = adapterAddress
-        self.buffer = bytearray()
+        #: O que falta terminar de cada celular. Um buffer so misturava os bytes
+        #: de dois conectados: meia linha de um estragava a parada do outro.
+        self.buffers: dict[str, bytearray] = {}
         self.conectado = False
         self.periferico = None
 
@@ -225,12 +237,12 @@ class PonteBLE:
     # -- eventos do radio --------------------------------------------------
     def aoConectar(self, device=None) -> None:
         self.conectado = True
-        self.buffer.clear()
+        self.buffers.pop(enderecoDe(device), None)
         logger.info("celular conectado pelo bluetooth")
 
     def aoDesconectar(self, adapterAddress=None, deviceAddress=None) -> None:
         self.conectado = False
-        self.buffer.clear()
+        self.buffers.pop(enderecoDe(deviceAddress), None)
         # O celular pode ter sumido no meio de um movimento — saiu de alcance,
         # ficou sem bateria, o app foi fechado. Esta e a ultima coisa que a
         # ponte consegue fazer por quem esta na frente do robo.
@@ -243,22 +255,24 @@ class PonteBLE:
     # -- recepcao ----------------------------------------------------------
     def aoReceber(self, value, options=None) -> None:
         """Um pacote BLE chegou. Pode trazer meia linha, ou duas coladas."""
-        self.buffer.extend(bytes(value))
+        celular = enderecoDe((options or {}).get("device"))
+        buffer = self.buffers.setdefault(celular, bytearray())
+        buffer.extend(bytes(value))
 
         # Primeiro tira todas as linhas completas. So depois o que sobra — o
         # trecho SEM `\n` — conta para o limite. Checar o buffer inteiro antes
         # disso descartaria uma rajada de comandos validos so porque a soma
         # deles passou de MAX_LINHA, e um "parada" no fim iria junto.
-        while b"\n" in self.buffer:
-            linha, _, resto = self.buffer.partition(b"\n")
-            self.buffer = bytearray(resto)
+        while b"\n" in buffer:
+            linha, _, resto = buffer.partition(b"\n")
+            buffer[:] = resto
             self.processar(linha.strip())
 
         # O que restou e uma linha ainda por terminar. So ela pode crescer sem
         # limite (um emissor que nunca manda `\n`), e e so ela que se descarta.
-        if len(self.buffer) > MAX_LINHA:
+        if len(buffer) > MAX_LINHA:
             logger.warning("linha longa demais no bluetooth; descartando")
-            self.buffer.clear()
+            buffer.clear()
 
     def processar(self, linha: bytes | bytearray) -> None:
         if not linha:
