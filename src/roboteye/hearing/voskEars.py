@@ -110,6 +110,16 @@ def limparTexto(texto: str) -> str:
     return " ".join(p for p in texto.split() if p.lower() not in RUIDO)
 
 
+def confiancaMedia(resultado: dict) -> float | None:
+    """Média do `conf` das palavras, sem as marcas de ruído; None se não veio."""
+    notas = [
+        palavra["conf"]
+        for palavra in resultado.get("result", [])
+        if "conf" in palavra and palavra.get("word", "").lower() not in RUIDO
+    ]
+    return sum(notas) / len(notas) if notas else None
+
+
 class VoskEars:
     """Ouve o microfone e devolve o que foi dito, em português."""
 
@@ -121,10 +131,14 @@ class VoskEars:
         *,
         device: str | int | None = None,
         taxa: int = TAXA,
+        medirConfianca: bool = False,
     ) -> None:
         self.modelPath = modelPath
         self.device = device
         self.taxa = taxa
+        #: Pede ao Vosk a confianca de cada palavra. Desligado ate ser medido no
+        #: Pi com audio real: o custo cai no fechamento da frase.
+        self.medirConfianca = medirConfianca
         self.model = None
         self.blocos: queue.Queue[bytes | None] = queue.Queue(maxsize=64)
         self.pausado = threading.Event()
@@ -277,6 +291,8 @@ class VoskEars:
 
         taxa, fator = negociarTaxa(sd, self.device)
         reconhecedor = KaldiRecognizer(self.model, self.taxa)
+        if self.medirConfianca:
+            reconhecedor.SetWords(True)
         with sd.InputStream(
             samplerate=taxa,
             blocksize=BLOCO * fator,
@@ -325,18 +341,18 @@ class VoskEars:
             inicio = time.perf_counter()
             if not reconhecedor.AcceptWaveform(bloco):
                 continue
-            texto = limparTexto(json.loads(reconhecedor.Result()).get("text", ""))
+            resultado = json.loads(reconhecedor.Result())
+            texto = limparTexto(resultado.get("text", ""))
             if not texto:
                 continue
             # O som de "terminei de ouvir" sai antes de a frase ser entregue: é
             # o instante em que quem perguntou pode parar de falar.
             self.avisarQueFechou()
-            # O Vosk não expõe confiança por aqui; só o tempo do último bloco
-            # entra na medida, que é o custo real de fechar a frase — e é a
-            # diferença toda para o Whisper, que mede a frase inteira.
+            # Só o tempo do último bloco entra na medida: é o custo real de fechar a
+            # frase, e a diferença toda para o Whisper, que mede a frase inteira.
             ms = (time.perf_counter() - inicio) * 1000.0
             logger.info("frase fechada pelo vosk em %.0f ms", ms)
-            yield Transcricao(texto=texto, ms=ms)
+            yield Transcricao(texto=texto, ms=ms, confiancaPalavras=confiancaMedia(resultado))
 
     def avisarQueFechou(self) -> None:
         """Toca quem quis ser avisado, sem deixar o aviso derrubar a escuta."""

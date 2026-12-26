@@ -32,6 +32,9 @@ class Transcricao:
     confianca: float | None = None
     #: Probabilidade de o trecho ser silencio/ruido, e nao fala.
     semFala: float | None = None
+    #: Confianca media das palavras no Vosk, de 0 a 1. Outra escala que
+    #: `confianca`, por isso outro campo.
+    confiancaPalavras: float | None = None
 
 
 @runtime_checkable
