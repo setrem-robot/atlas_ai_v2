@@ -50,6 +50,12 @@ def test_cortar_laco_deixa_a_comparacao_inteira() -> None:
         assert cortarLaco(frase) == frase
 
 
+def test_cortar_laco_apara_frase_longa_dita_duas_vezes() -> None:
+    for meio in (" ", ", ", " e "):
+        frase = f"Eu gosto de falar com você{meio}eu gosto de falar com você"
+        assert cortarLaco(frase) == "Eu gosto de falar com você."
+
+
 def test_cortar_laco_apara_a_terceira_vez_mesmo_separada() -> None:
     frase = (
         "Eu gosto de falar com você porque eu gosto de falar de tudo um pouco "

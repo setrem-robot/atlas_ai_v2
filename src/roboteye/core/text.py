@@ -130,10 +130,10 @@ _PENDURADAS = {
 def _repeticao(texto: str, n: int = 4, *, colada: bool = False) -> int | None:
     """Indice da palavra onde um trecho de `n` palavras aparece pela terceira vez.
 
-    Com `colada`, vale tambem a segunda vez, se vier grudada na primeira (no
-    maximo uma palavra entre elas, sem virgula). Longe uma da outra, a repeticao costuma ser
-    comparacao: "primeiro a entrar, primeiro a sair, e a pilha e ultimo a
-    entrar, primeiro a sair".
+    Com `colada`, vale tambem a segunda vez, se tudo desde a primeira se repete
+    logo em seguida, ou com uma palavra so no meio, sem virgula. Longe uma da
+    outra, a repeticao costuma ser comparacao: "primeiro a entrar, primeiro a
+    sair, e a pilha e ultimo a entrar, primeiro a sair".
     """
     achadas = list(re.finditer(r"\w+", texto))
     palavras = [p.group().lower() for p in achadas]
@@ -142,9 +142,17 @@ def _repeticao(texto: str, n: int = 4, *, colada: bool = False) -> int | None:
         antes = vistos.setdefault(tuple(palavras[i : i + n]), [])
         if len(antes) == 2:
             return i
-        if colada and antes and i - antes[0] <= n + 1:
-            entre = texto[achadas[antes[0] + n - 1].end() : achadas[i].start()]
-            if not re.search(r"[,;:]", entre):  # vazio quando os dois se sobrepoem
+        if colada and antes:
+            inicio, tamanho = antes[-1], i - antes[-1]
+            if palavras[inicio:i] == palavras[i : i + tamanho]:
+                return i
+            tamanho -= 1  # a palavra do meio: "um bolo de chocolate com um bolo de chocolate"
+            entre = texto[achadas[i - 2].end() : achadas[i].start()]
+            if (
+                tamanho >= n
+                and palavras[inicio : i - 1] == palavras[i : i + tamanho]
+                and not re.search(r"[,;:]", entre)
+            ):
                 return i
         antes.append(i)
     return None
