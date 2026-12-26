@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, EntregaMqtt, PonteBLE
+from roboteye.ble.mqtt import rotulo
 from roboteye.ble.nus import MAX_LINHA
 
 
@@ -207,6 +208,10 @@ class TestLogSemConteudo:
         EntregaMqtt()({"tipo": "wifi", "senha": "segredo"})
         assert len(avisos) == 2
         assert "segredo" not in " ".join(avisos)
+
+    @pytest.mark.parametrize("campo", ["cmd", "tipo"])
+    def testObjetoNoLugarDoTipoNaoVaiParaOLog(self, campo: str) -> None:
+        assert rotulo({campo: {"senha": "segredo"}}) == "sem tipo"
 
 
 class TestPacoteDeAnuncio:

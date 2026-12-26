@@ -96,4 +96,8 @@ def rotulo(comando: dict) -> str:
     Uma linha do celular pode trazer senha de Wi-Fi ou texto de alguem, e o
     journal guarda isso por semanas.
     """
-    return str(comando.get("cmd") or comando.get("tipo") or "sem tipo")[:20]
+    for valor in (comando.get("cmd"), comando.get("tipo")):
+        # So texto: um objeto aqui levaria o conteudo dele para o log.
+        if isinstance(valor, str) and valor:
+            return valor[:20]
+    return "sem tipo"
