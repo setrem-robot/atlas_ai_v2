@@ -149,6 +149,15 @@ class OllamaClient:
             return False
         return True
 
+    def temModelo(self) -> bool:
+        """O servidor responde e tem este modelo? So estar de pe nao basta."""
+        try:
+            nomes = self.listModels()
+        except LLMError as exc:
+            logger.debug("%s", exc)
+            return False
+        return self.model in nomes or f"{self.model}:latest" in nomes
+
     def listModels(self) -> list[str]:
         """Modelos disponiveis no servidor."""
         try:

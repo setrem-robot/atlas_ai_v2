@@ -141,6 +141,15 @@ class TestDisponibilidade:
         finally:
             client.close()
 
+    def testServidorSemOModeloNaoServe(self) -> None:
+        for nomes, tem in ((["outro:1b"], False), (["teste:latest"], True), (["teste"], True)):
+            payload = {"models": [{"name": nome} for nome in nomes]}
+            client = clienteCom(lambda _, p=payload: httpx.Response(200, json=p))
+            try:
+                assert client.temModelo() is tem, nomes
+            finally:
+                client.close()
+
     def testListaModelos(self) -> None:
         payload = {"models": [{"name": "llama3.2:1b"}, {"name": "qwen2.5:3b"}]}
         client = clienteCom(lambda _: httpx.Response(200, json=payload))
