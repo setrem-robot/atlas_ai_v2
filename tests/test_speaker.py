@@ -116,6 +116,27 @@ class TestSpeaker:
 
         assert len(recorder.ofType(ErrorOccurred)) > antes, "a thread morreu no primeiro erro"
 
+    def testErroInesperadoNaFalaAdiantadaNaoDerrubaAThread(
+        self, makeSpeaker, engine, recorder, monkeypatch
+    ) -> None:
+        """A frase adiantada quebra de novo, com algo que não é `SpeechError`."""
+        normal = engine.synthesize
+
+        def quebradico(text: str):
+            if "quebra" in text:
+                raise RuntimeError("bum")
+            return normal(text)
+
+        monkeypatch.setattr(engine, "synthesize", quebradico)
+        speaker = makeSpeaker(start=False)
+        speaker.pronto = (Utterance("quebra", speaker.state.generation), None)
+        speaker.start()
+        assert recorder.waitFor(ErrorOccurred, timeout=5)
+
+        speaker.say("ainda falo")
+        assert speaker.waitUntilIdle(timeout=5)
+        assert engine.spoken == ["ainda falo"]
+
     # -- lote de frases ----------------------------------------------------
     def testFrasesQueJaChegaramSaoSintetizadasJuntas(self, makeSpeaker, engine) -> None:
         """Cada síntese cobra um custo fixo, e num motor de rede ele é uma ida
