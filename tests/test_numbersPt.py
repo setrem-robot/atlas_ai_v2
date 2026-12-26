@@ -73,10 +73,10 @@ class TestMilhares:
     @pytest.mark.parametrize(
         ("valor", "esperado"),
         [
-            (1_000_000, "um milhao"),
-            (2_000_000, "dois milhoes"),
-            (1_500_000, "um milhao quinhentos mil"),
-            (1_000_000_000, "um bilhao"),
+            (1_000_000, "um milhão"),
+            (2_000_000, "dois milhões"),
+            (1_500_000, "um milhão quinhentos mil"),
+            (1_000_000_000, "um bilhão"),
         ],
     )
     def testMilhoesEBilhoes(self, valor: int, esperado: str) -> None:
@@ -102,7 +102,7 @@ class TestGenero:
 
     def testMilhaoContaCoisaMasculina(self) -> None:
         """ "duas milhões" não existe, mesmo contando algo feminino."""
-        assert spell(2_000_000, feminine=True).startswith("dois milhoes")
+        assert spell(2_000_000, feminine=True).startswith("dois milhões")
 
 
 class TestOutrasFormas:
@@ -110,14 +110,14 @@ class TestOutrasFormas:
         assert spell(-5) == "menos cinco"
 
     def testDecimalLeDigitoADigito(self) -> None:
-        assert spellDecimal(3, "5") == "tres virgula cinco"
-        assert spellDecimal(0, "75") == "zero virgula sete cinco"
+        assert spellDecimal(3, "5") == "três vírgula cinco"
+        assert spellDecimal(0, "75") == "zero vírgula sete cinco"
 
     def testDecimalSemParteFracionaria(self) -> None:
         assert spellDecimal(7, "") == "sete"
 
     @pytest.mark.parametrize(
-        ("valor", "esperado"), [(1, "primeiro"), (3, "terceiro"), (10, "decimo")]
+        ("valor", "esperado"), [(1, "primeiro"), (3, "terceiro"), (10, "décimo")]
     )
     def testOrdinais(self, valor: int, esperado: str) -> None:
         assert spellOrdinal(valor) == esperado

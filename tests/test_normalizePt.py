@@ -23,7 +23,7 @@ class TestDinheiro:
 
     def testDinheiroVemAntesDoDecimal(self) -> None:
         """Se a regra dos decimais rodasse antes, sairia "vinte e cinco vírgula noventa reais"."""
-        assert "virgula" not in normalize("R$ 25,90")
+        assert "vírgula" not in normalize("R$ 25,90")
 
 
 class TestHoras:
@@ -34,7 +34,7 @@ class TestHoras:
             ("15:00", "quinze horas"),
             ("1:00", "uma hora"),
             ("09:05", "nove e cinco"),
-            ("23:59", "vinte e tres e cinquenta e nove"),
+            ("23:59", "vinte e três e cinquenta e nove"),
         ],
     )
     def testHora(self, entrada: str, esperado: str) -> None:
@@ -51,10 +51,10 @@ class TestOutrasFormas:
         [
             ("35%", "trinta e cinco por cento"),
             ("100%", "cem por cento"),
-            ("23°C", "vinte e tres graus"),
-            ("5 km", "cinco quilometros"),
-            ("1 km", "um quilometro"),
-            ("80 km/h", "oitenta quilometros por hora"),
+            ("23°C", "vinte e três graus"),
+            ("5 km", "cinco quilômetros"),
+            ("1 km", "um quilômetro"),
+            ("80 km/h", "oitenta quilômetros por hora"),
             ("1º", "primeiro"),
             ("2ª", "segunda"),
         ],
@@ -83,7 +83,7 @@ class TestNumerosSoltos:
         ("entrada", "esperado"),
         [
             ("137", "cento e trinta e sete"),
-            ("3,5", "tres virgula cinco"),
+            ("3,5", "três vírgula cinco"),
             ("1.234", "mil duzentos e trinta e quatro"),
             ("-7", "menos sete"),
         ],
@@ -96,7 +96,7 @@ class TestFrasesInteiras:
     def testFraseComVariasFormas(self) -> None:
         texto = "Sao 15:30 e a temperatura esta em 23°C, com 40% de umidade."
         assert normalize(texto) == (
-            "Sao quinze e trinta e a temperatura esta em vinte e tres graus, "
+            "Sao quinze e trinta e a temperatura esta em vinte e três graus, "
             "com quarenta por cento de umidade."
         )
 

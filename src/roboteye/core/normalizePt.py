@@ -33,8 +33,8 @@ ABBREVIATIONS = {
     "prof": "professor",
     "profa": "professora",
     "etc": "et cetera",
-    "obs": "observacao",
-    "pag": "pagina",
+    "obs": "observação",
+    "pag": "página",
     "tel": "telefone",
 }
 
@@ -50,11 +50,11 @@ PRONUNCIATIONS = {
 
 #: Unidades seguras de expandir: nao colidem com palavras comuns nem com siglas.
 UNITS = {
-    "km/h": ("quilometro por hora", "quilometros por hora"),
-    "km": ("quilometro", "quilometros"),
+    "km/h": ("quilômetro por hora", "quilômetros por hora"),
+    "km": ("quilômetro", "quilômetros"),
     "kg": ("quilo", "quilos"),
-    "cm": ("centimetro", "centimetros"),
-    "mm": ("milimetro", "milimetros"),
+    "cm": ("centímetro", "centímetros"),
+    "mm": ("milímetro", "milímetros"),
     "ml": ("mililitro", "mililitros"),
     "gb": ("giga", "gigas"),
     "mb": ("mega", "megas"),
