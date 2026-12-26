@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -165,6 +166,24 @@ class TestServidor:
         with urllib.request.urlopen(servidor + "/", timeout=10) as resposta:
             assert resposta.status == 200
             assert b"<title>Atlas</title>" in resposta.read()
+
+    def bruto(self, servidor: str, cabecalho: str) -> bytes:
+        """Manda só o cabeçalho e lê o que vier, como um cliente malcomportado."""
+        endereco = ("127.0.0.1", int(servidor.rsplit(":", 1)[1]))
+        with socket.create_connection(endereco, timeout=5) as conexao:
+            conexao.sendall(f"POST /api/config HTTP/1.1\r\n{cabecalho}\r\n\r\n".encode())
+            return conexao.recv(200)
+
+    @pytest.mark.parametrize("tamanho", ["99999999", "-1", "abc"])
+    def testCorpoGiganteERecusadoSemEsperarPorEle(self, servidor: str, tamanho: str) -> None:
+        """AT-13: sem PIN, um `Content-Length` enorme prendia uma thread e memória."""
+        assert b" 413 " in self.bruto(servidor, f"Content-Length: {tamanho}")
+
+    def testClienteCaladoEDispensado(self, env: Path, monkeypatch) -> None:
+        monkeypatch.setattr("roboteye.web.server.ESPERA_CLIENTE_S", 0.2, raising=False)
+        config = WebConfig(host="127.0.0.1", port=0, pin="123456", envPath=env)
+        with ConfigServer(config) as server:
+            assert self.bruto(f"http://127.0.0.1:{server.port}", "Content-Length: 50") == b""
 
     def testApiExigePin(self, servidor: str) -> None:
         status, _ = self.pedir(servidor, "/api/state", pin="000000")

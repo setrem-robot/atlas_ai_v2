@@ -79,6 +79,12 @@ EDITABLE = (
 )
 
 
+#: Teto de um pedido. A configuracao inteira tem uns 2 KB.
+CORPO_MAXIMO = 64 * 1024
+#: Segundos sem receber nada antes de desistir de um cliente.
+ESPERA_CLIENTE_S = 10
+
+
 @dataclass(frozen=True, slots=True)
 class WebConfig:
     """Como a pagina de configuracao sobe."""
@@ -177,6 +183,9 @@ class ConfigServer:
 def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         serverVersion = "RobotEye"
+        #: Quanto esperar por um cliente que parou de mandar. Sem isto, uma
+        #: conexao aberta e calada prendia uma thread para sempre.
+        timeout = ESPERA_CLIENTE_S
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # O log padrao do http.server escreve em stderr e polui o terminal
@@ -187,6 +196,8 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             corpo = self.body()
+            if corpo is None:
+                return
             if path in {"/", "/index.html"}:
                 self.send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
@@ -208,6 +219,8 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
             # escreveu de verdade (WinError 10053 no Windows; no Linux depende
             # do tamanho do corpo e passa batido quase sempre).
             corpo = self.body()
+            if corpo is None:
+                return
             rotas = {
                 "/api/config": lambda body: save(config, body),
                 "/api/test/llm": testLlm,
@@ -233,14 +246,24 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
                 logger.exception("falha na pagina de configuracao")
                 self.json(500, {"erro": str(exc)})
 
-        def body(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0:
+        def body(self) -> dict[str, Any] | None:
+            """O JSON recebido, ou None se o tamanho foi recusado (ja respondido).
+
+            E lido antes do PIN (ver `do_POST`), entao o teto e o que impede
+            alguem sem PIN de encher a memoria do robo.
+            """
+            tamanho = self.headers.get("Content-Length") or "0"
+            if not tamanho.isdecimal() or int(tamanho) > CORPO_MAXIMO:
+                self.close_connection = True
+                self.json(413, {"erro": "pedido grande demais ou sem tamanho valido"})
+                return None
+            length = int(tamanho)
+            if length == 0:
                 return {}
             raw = self.rfile.read(length)
             try:
                 data = json.loads(raw)
-            except json.JSONDecodeError:
+            except ValueError:  # JSON torto, ou texto que nao e UTF-8
                 return {}
             return data if isinstance(data, dict) else {}
 
@@ -374,16 +397,19 @@ def save(config: WebConfig, body: dict[str, Any]) -> dict[str, Any]:
     if not changes:
         return {"salvo": 0}
 
-    anterior = envfile.read(config.envPath)
-    envfile.update(config.envPath, changes)
+    # Um salvamento por vez, do ler ao conferir: dois ao mesmo tempo desfaziam um
+    # a mudanca do outro.
+    with _SALVAR_LOCK:
+        anterior = envfile.read(config.envPath)
+        envfile.update(config.envPath, changes)
 
-    # Uma configuracao invalida so apareceria no proximo arranque, quando o robo
-    # ja nao teria como avisar. Melhor conferir agora e desfazer.
-    try:
-        validate(config.envPath)
-    except Exception as exc:
-        envfile.update(config.envPath, {c: anterior.get(c, "") for c in changes})
-        raise ValueError(f"configuracao recusada, nada foi mudado: {exc}") from exc
+        # Uma configuracao invalida so apareceria no proximo arranque, quando o
+        # robo ja nao teria como avisar. Melhor conferir agora e desfazer.
+        try:
+            validate(config.envPath)
+        except Exception as exc:
+            envfile.update(config.envPath, {c: anterior.get(c, "") for c in changes})
+            raise ValueError(f"configuracao recusada, nada foi mudado: {exc}") from exc
 
     return {"salvo": len(changes), "reiniciar": True}
 
@@ -391,6 +417,7 @@ def save(config: WebConfig, body: dict[str, Any]) -> dict[str, Any]:
 #: `os.environ` e do processo inteiro, e a validacao precisa mexer nele.
 #: Duas validacoes ao mesmo tempo se atrapalhariam.
 _ENV_LOCK = threading.Lock()
+_SALVAR_LOCK = threading.Lock()
 
 
 def validate(envPath: Path) -> Settings:
