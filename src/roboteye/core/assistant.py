@@ -29,6 +29,8 @@ from roboteye.core.humor import simplificar
 from roboteye.core.neutroPt import neutralize
 from roboteye.core.palavrasProibidas import TROCA_GENTIL, temPalavraProibida
 from roboteye.core.piadas import Piadas
+from roboteye.core.quantidades import responder as responderQuantidade
+from roboteye.core.relogio import responder as responderHora
 from roboteye.core.text import cortarLaco, pararNoLaco, streamSentences, truncate
 from roboteye.llm.base import LLMClient, LLMError
 from roboteye.llm.fallback import FallbackLLMClient
@@ -334,6 +336,7 @@ class Assistant:
                     "conversa parada ha %.0f s; comecando do zero", agora - self.ultimoTurno
                 )
             self.memoryStore.clear()
+            self.braveza.seguidos = 0  # quem chega agora nao xingou ninguem
         self.ultimoTurno = agora
         self.memoryStore.addUser(message)
 
@@ -342,6 +345,8 @@ class Assistant:
             pronta = (
                 self.braveza.responder(message)
                 or responderConta(message)
+                or responderQuantidade(message)
+                or responderHora(message)
                 or self.piadas.responder(message, agora)
             )
         if pronta is not None:

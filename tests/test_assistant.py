@@ -108,6 +108,23 @@ class TestAssistant:
         conteudos = [m.content for m in llm.prompts[-1][1:]]
         assert conteudos == ["segunda"]
 
+    def testQuemChegaDepoisNaoPagaPelosXingamentosDoAnterior(self, makeAssistant, makeLlm) -> None:
+        assistant, _ = makeAssistant(makeLlm(), language="pt", esquecerAposS=0.0)
+        for _ in range(4):
+            assistant.handleTurn("sua idiota")
+            time.sleep(0.002)
+        assert assistant.braveza.seguidos == 1
+
+    def testHoraEQuantidadeNaoPassamPeloModelo(self, makeAssistant, makeLlm) -> None:
+        llm = makeLlm("nao era para eu falar")
+        assistant, _ = makeAssistant(llm, language="pt")
+
+        assistant.handleTurn("que horas são")
+        assistant.handleTurn("quantos meses tem um ano")
+
+        assert llm.prompts == []
+        assert "doze" in assistant.memory.buildPrompt()[-1].content
+
     def testConversaSeguidaGuardaOHistorico(self, makeAssistant, makeLlm, recorder) -> None:
         llm = makeLlm("Uma resposta suficientemente longa para o teste.")
         assistant, _ = makeAssistant(llm)
