@@ -102,3 +102,19 @@ def test_publicador_sem_broker_nao_levanta():
     publicar = PublicadorMqtt(host="127.0.0.1", port=1)
     publicar("ia", {"ts": 1.0})
     publicar.fechar()
+
+
+def test_modelo_e_o_de_quem_respondeu():
+    saida: list[tuple[str, dict]] = []
+    bus = EventBus()
+    TelemetriaConversa(
+        lambda tipo, dados: saida.append((tipo, dados)),
+        modeloIa=lambda: "reserva",
+        modeloEscuta="vosk",
+    ).ligar(bus)
+    bus.publish(UserMessage(text="oi", timestamp=1.0))
+    bus.publish(ThinkingStarted(timestamp=1.1))
+    bus.publish(AssistantReply(text="Oi!", timestamp=2.0))
+    bus.publish(SpeechFinished(timestamp=3.0))
+
+    assert saida[0][1]["modelo"] == "reserva"

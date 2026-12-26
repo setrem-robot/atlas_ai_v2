@@ -183,9 +183,14 @@ class Application:
             usandoRede = getattr(llm, "usingPrimary", None)
             return None if usandoRede is None else ("pc" if usandoRede else "pi")
 
+        def modelo() -> str:
+            configurado = self.settings.llm
+            naReserva = not getattr(llm, "usingPrimary", True)
+            return (configurado.fallbackModel if naReserva else "") or configurado.model
+
         TelemetriaConversa(
             self.telemetria,
-            modeloIa=self.settings.llm.model,
+            modeloIa=modelo,
             modeloEscuta=ouvir.voskModel if ouvir.backend == "vosk" else ouvir.backend,
             origemIa=origem,
         ).ligar(self.bus)
