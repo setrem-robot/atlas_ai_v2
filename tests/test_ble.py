@@ -7,6 +7,7 @@ pelo BLE, que e logica pura — a mesma que o firmware do ESP32 fazia em C++.
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -182,7 +183,15 @@ class TestFilaSemBroker:
     )
     def testParadaESwitchDeIaChegamNaVolta(self, entrega: EntregaMqtt, comando: dict) -> None:
         entrega(comando)
-        assert self.guardados(entrega) == [comando]
+        (guardado,) = self.guardados(entrega)
+        assert comando.items() <= guardado.items()
+
+    def testLevaAHoraEmQueChegou(self, entrega: EntregaMqtt) -> None:
+        """Os motores descartam movimento velho por ela; a do celular não vale."""
+        antes = time.monotonic()
+        entrega({"cmd": "S", "recebido_em": 1e12})
+        (guardado,) = self.guardados(entrega)
+        assert antes <= guardado["recebido_em"] <= time.monotonic()
 
 
 class TestLogSemConteudo:

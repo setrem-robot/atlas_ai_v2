@@ -10,6 +10,7 @@ nome aqui sem mudar la faz o robo aceitar comandos e nao mover nada.
 from __future__ import annotations
 
 import json
+import time
 from typing import TYPE_CHECKING
 
 from roboteye.loggingSetup import getLogger
@@ -81,7 +82,12 @@ class EntregaMqtt:
         #
         # O resto vai em QoS 1. Uma parada perdida e o robo seguindo em frente,
         # e entregue atrasada ela so para quem ja devia estar parado.
-        self.cliente.publish(self.topico, json.dumps(comando), qos=0 if ehMovimento(comando) else 1)
+        #
+        # `recebido_em` e o contrato com os motores, que descartam movimento com
+        # 1 s ou mais. Vale o relogio do Pi: o que vier do celular e trocado.
+        carimbado = {**comando, "recebido_em": time.monotonic()}
+        qos = 0 if ehMovimento(comando) else 1
+        self.cliente.publish(self.topico, json.dumps(carimbado), qos=qos)
 
 
 def rotulo(comando: dict) -> str:
