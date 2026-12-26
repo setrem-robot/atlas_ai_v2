@@ -80,3 +80,35 @@ def test_decimal_exato_nao_e_aproximado() -> None:
 
 def test_divisao_por_zero() -> None:
     assert "zero" in (responder("quanto é cinco dividido por zero") or "")
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resultado"),
+    [
+        ("quanto é a metade de cem", "50"),
+        ("metade de sete", "3,5"),
+        ("quanto é o dobro de quinze", "30"),
+        ("qual o triplo de vinte e um", "63"),
+        ("quanto é dez por cento de duzentos", "20"),
+        ("quanto é 5% de 2500", "125"),
+        ("quanto é um dividido por mil", "0,001"),
+        ("quanto é um dividido por três mil", "mais ou menos 0,0003"),
+    ],
+)
+def test_metade_dobro_e_porcentagem(pergunta: str, resultado: str) -> None:
+    resposta = responder(pergunta)
+    assert resposta is not None
+    assert resposta.rstrip(".").endswith(f" {resultado}"), resposta
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "quanto é " + "9" * 400 + " dividido por 3",  # estourava o float
+        "quanto é 999999999 ao cubo",  # a voz nao tem nome para isto
+        "metade de mim quer ir",
+        "como calcular 10 por cento de 200",
+    ],
+)
+def test_conta_que_fica_com_o_modelo(pergunta: str) -> None:
+    assert responder(pergunta) is None
