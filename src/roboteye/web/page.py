@@ -223,7 +223,7 @@ PAGE = """<!doctype html>
   </section>
 
   <!-- AJUSTES AVANCADOS: recolhido -->
-  <details class="av">
+  <details class="av" id="ajustes">
     <summary>Ajustes avançados</summary>
     <div class="corpo-av">
 
@@ -432,10 +432,12 @@ async function atualizarConversa() {
 }
 
 /* ---------- painel / status ---------- */
+// O nome do celular e de quem se conectar; como HTML, rodaria codigo com o PIN na mao.
+function limpo(t) { return String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
 function medida(rotulo, valor, sub, estado) {
   const classe = estado ? " " + estado : "";
-  const rodape = sub ? `<span class="sub">${sub}</span>` : "";
-  return `<div class="medida${classe}"><span class="rot">${rotulo}</span><span class="val">${valor}</span>${rodape}</div>`;
+  const rodape = sub ? `<span class="sub">${limpo(sub)}</span>` : "";
+  return `<div class="medida${classe}"><span class="rot">${limpo(rotulo)}</span><span class="val">${limpo(valor)}</span>${rodape}</div>`;
 }
 function duracao(s) {
   if (s === null || s === undefined) return "?";

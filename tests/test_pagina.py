@@ -48,3 +48,10 @@ def testErroDaAtualizacaoAparece(rodar) -> None:
     aviso = rodar("atualizar")["vistos"]["resAtualizar"]
     assert aviso["texto"] == "sudo recusou"
     assert "ruim" in aviso["classe"]
+
+
+def testNomeDoCelularNaoViraHtml(rodar) -> None:
+    """O nome vem de quem se conectar pelo Bluetooth, e não há pareamento."""
+    painel = rodar("nome")["vistos"]["estadoRobo"]["html"]
+    assert "onerror" in painel
+    assert "<img" not in painel
