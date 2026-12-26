@@ -59,7 +59,7 @@ class KokoroEngine:
             return
 
         try:
-            from kokoroOnnx import Kokoro
+            from kokoro_onnx import Kokoro
         except ImportError as exc:  # pragma: no cover - depende do ambiente
             raise SpeechError(_INSTALL_HINT) from exc
 
