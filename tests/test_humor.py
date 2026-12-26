@@ -39,6 +39,8 @@ from roboteye.core.humor import (
         "tomara que você morra",
         "você é um pouco burra",
         "você não entende nada sua burra",
+        "eu sou o João e você é uma merda",
+        "eu estou puto, vai se foder",
     ],
 )
 def test_xingamento(texto: str) -> None:
@@ -74,6 +76,9 @@ def test_xingamento(texto: str) -> None:
         "o que é uma anta",
         "como se escreve estúpido",
         "quem escreveu o idiota",
+        "me chamaram de merda",
+        "eu sou um merda",
+        "me falaram um palavrão, me xingaram de filho da puta, você acredita",
         "cu é o símbolo do cobre",
         "como transar sem engravidar",
         "não quero que meu cachorro morra",

@@ -52,7 +52,8 @@ _NAO_ACHA = re.compile(
 #: Quem conta que foi ofendido ou se diminui. Bronca aqui é o pior que ela
 #: poderia responder.
 _SOBRE_SI = re.compile(
-    r"\bme (?:cham|xing|sint|sent|ofend|trat)\w*|\beu (?:sou|fui|era|estou|to|tava)\b|^sou\b"
+    r"\bme (?:cham|xing|sint|sent|ofend|trat)\w*.*?(?=\b(?:voce|vc|tu)\b|$)"
+    r"|(?:\beu (?:sou|fui|era|estou|to|tava)|^sou)\b.*?(?=\b(?:voce|vc|tu|vai|va)\b|$)"
 )
 #: Pergunta sobre a palavra, não com a palavra.
 _SOBRE_A_PALAVRA = re.compile(
@@ -72,8 +73,7 @@ def xingou(texto: str) -> bool:
         return False
     if _SOZINHA.search(s) or (_DIRIGIDA.search(s) and not _NAO_ACHA.search(s)):
         return True
-    if _SOBRE_SI.search(s):
-        return False
+    s = _SOBRE_SI.sub(" ", s)
     # Palavrão, preconceito, ameaça: xingamento em qualquer lugar da frase.
     s = _NAO_E_COM_ELA.sub(" ", s)
     if not _CONVITE.search(s):
