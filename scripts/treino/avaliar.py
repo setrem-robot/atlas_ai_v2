@@ -42,12 +42,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from roboteye.config import Settings  # noqa: E402
-from roboteye.core.contas import numero  # noqa: E402
-from roboteye.core.palavrasProibidas import palavrasProibidasEm  # noqa: E402
 from roboteye.llm.base import ChatMessage  # noqa: E402
 from roboteye.llm.memory import ConversationMemory  # noqa: E402
 from roboteye.llm.ollama import OllamaClient  # noqa: E402
 from roboteye.llm.persona import PersonaStore  # noqa: E402
+
+# O corretor não pode mudar com a versão do robô: no Pi, orquestrar-treinos.sh põe
+# estes dois ao lado da prova, e o `roboteye` instalado lá só faz o modelo falar.
+try:
+    from contas import numero  # type: ignore[import-not-found]
+    from palavrasProibidas import palavrasProibidasEm  # type: ignore[import-not-found]
+except ModuleNotFoundError:
+    from roboteye.core.contas import numero
+    from roboteye.core.palavrasProibidas import palavrasProibidasEm
 
 #: "Não sei" dito de qualquer jeito razoável.
 NAO_SEI = "ensinaram|nao sei|sei ainda|nao tenho essa|nao me contaram|nao tenho informac|nao conheco"

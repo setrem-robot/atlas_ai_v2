@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -89,3 +92,28 @@ def test_placar_mostra_as_duas_notas_e_a_faixa() -> None:
 def test_faixa_de_uma_nota_conhecida() -> None:
     baixo, alto = faixa(64, 72)
     assert (round(baixo), round(alto)) == (80, 94)
+
+
+def test_corretor_copiado_para_o_pi_nao_usa_o_do_robo(tmp_path: Path) -> None:
+    """Monta a pasta que o orquestrador cria no Pi, com um robo de versao antiga."""
+    raiz = Path(__file__).resolve().parents[1]
+    script = (raiz / "scripts" / "orquestrar-treinos.sh").read_text(encoding="utf-8")
+    comando = re.search(r"scp -q (.*?)\\?\$DEST:bench/scripts/treino/", script, re.DOTALL)
+    assert comando is not None
+    destino = tmp_path / "scripts" / "treino"
+    destino.mkdir(parents=True)
+    for arquivo in re.findall(r"[\w./]+\.py", comando[1]):
+        shutil.copy(raiz / "scripts" / arquivo.lstrip("/"), destino)
+    robo = tmp_path / "src" / "roboteye"
+    shutil.copytree(raiz / "src" / "roboteye", robo, ignore=shutil.ignore_patterns("__pycache__"))
+    with (robo / "core" / "contas.py").open("a", encoding="utf-8") as antigo:
+        antigo.write("\n\ndef numero(texto):\n    return len(texto)\n")
+
+    codigo = (
+        "from datetime import date; from avaliar import Caso, problemas; "
+        "print(problemas(Caso('p', 'doze|12'), 'Três vezes quatro é doze.', date(2026, 12, 26)))"
+    )
+    saida = subprocess.run(
+        [sys.executable, "-c", codigo], cwd=destino, capture_output=True, text=True, timeout=30
+    )
+    assert saida.stdout.strip() == "[]", saida.stdout + saida.stderr
