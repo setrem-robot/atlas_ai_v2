@@ -252,7 +252,7 @@ class Application:
         self.bus.subscribe(self.pararDeEscutarParaPensar, eventType=ThinkingStarted)
         # Um turno que falha nao passa por `SpeechFinished`: a escuta voltaria
         # so no proximo, e ate la o robo estaria surdo.
-        self.bus.subscribe(lambda e: self.voltarAEscutar(), eventType=ErrorOccurred)
+        self.bus.subscribe(self.aoFalhar, eventType=ErrorOccurred)
 
         # Chamar o nome e ficar no silencio e a pior parte de conversar com este
         # robo: quem falou nao sabe se foi ouvido, entao repete o nome — e a
@@ -388,6 +388,21 @@ class Application:
         self.aviseiDoFim = False
         if self.ears is not None:
             self.ears.retomar()
+
+    def aoFalhar(self, evento: Event) -> None:
+        """Devolve a escuta depois de um erro, sem se ouvir nem ficar surda.
+
+        O modelo pode cair com frases ja na fila da voz. Abrir o microfone ali
+        fazia ela se ouvir, e a frase seguinte o fechava de novo sem ninguem
+        para reabrir: o fim do turno nunca era anunciado. Entao, com fala
+        pendente, o erro so marca o fim do turno, e quem abre e o
+        `SpeechFinished` de sempre.
+        """
+        if self.speaker.waitUntilIdle(0):
+            self.voltarAEscutar()
+        elif isinstance(evento, ErrorOccurred) and evento.source != "speech":
+            # Erro da voz nao encerra o turno: o assistente ainda vai marca-lo.
+            self.speaker.endTurn()
 
     def avisarQuePegueiAPergunta(self) -> None:
         """O sinal de "peguei, estou pensando", quando ele ainda nao saiu.
