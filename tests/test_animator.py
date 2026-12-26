@@ -537,6 +537,31 @@ class TestCorEBoca:
         assert animator.faceDrift() == (0.0, 0.0)
 
 
+def saltoDaBoca(antes: EyeFrame, depois: EyeFrame) -> float:
+    """Quanto a boca andou entre dois quadros, em pixels numa tela de 1024x600."""
+    dx = depois.mouth.offsetX - antes.mouth.offsetX
+    dy = depois.mouth.offsetY - antes.mouth.offsetY
+    return max(abs(dx), abs(dy)) * 0.4
+
+
+class TestTrocasSemSalto:
+    """Nenhuma troca de estado pode teleportar um pedaço do rosto."""
+
+    @pytest.mark.parametrize("semente", range(12))
+    def testDormirEAcordar(self, semente: int) -> None:
+        face = EyeAnimator(rng=random.Random(semente), idleAnimations=False)
+        avancar(face, 1.5 + semente * 0.3)
+        face.lookAt(180.0, 20.0, 0.0)
+        antes = avancar(face, 0.3)
+        face.sleep()
+        depois = face.update(PASSO)
+        assert saltoDaBoca(antes, depois) < 4
+
+        antes = avancar(face, 1.0)
+        face.wake()
+        assert saltoDaBoca(antes, face.update(PASSO)) < 4
+
+
 class TestOuvir:
     def testOuvindoInclinaACabeca(self, animator: EyeAnimator) -> None:
         animator.setActivity(Expression.LISTENING)

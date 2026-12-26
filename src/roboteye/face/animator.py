@@ -345,6 +345,9 @@ class EyeAnimator:
         self.restMood = Expression.NEUTRAL
         self.activityAtual: Expression | None = None
         self.sleeping = False
+        #: Quanto da vida (deriva, respiracao, olhar) chega ao rosto: 1 acordada,
+        #: 0 dormindo. Cortada de uma vez, a boca saltava ate 57 px ao dormir.
+        self.presenca = Tween(1.0, easing.easeInOutCubic)
 
         # -- transicao de forma ---------------------------------------------
         self.leftFrom = presetFor(Expression.NEUTRAL)
@@ -542,6 +545,11 @@ class EyeAnimator:
         self.updateGaze(dt)
         self.updateBlink(dt)
 
+        presenca = 0.0 if self.sleeping else 1.0
+        if self.presenca.target != presenca:
+            self.presenca.to(presenca, SLEEP_DURATION)
+        self.presenca.update(dt)
+
         self.morph.update(dt)
         self.speechPop.update(dt)
 
@@ -593,8 +601,7 @@ class EyeAnimator:
         width = 1.0
         lift = breath * BREATH_DRIFT
 
-        if not self.sleeping:
-            height *= 1.0 + breath * BREATH_HEIGHT
+        height *= 1.0 + breath * BREATH_HEIGHT * self.presenca.value
 
         # -- piscar: a palpebra desce, o olho nao encolhe --------------------
         if blink > 0.001:
@@ -717,9 +724,6 @@ class EyeAnimator:
         o "pulo" da fala. Boca que desce quando o olho pisca parece puxada por
         um fio.
         """
-        if self.sleeping:
-            return mouth
-
         breath = math.sin(2.0 * math.pi * BREATH_FREQUENCY * self.clock)
         driftX, driftY = self.faceDrift()
         gazeX = (self.gazeX.value + self.microX.value + self.followX) * 0.5
@@ -732,6 +736,9 @@ class EyeAnimator:
             + gazeY * MOUTH_GAZE_FOLLOW
             + self.shakeY * MOUTH_SHAKE_FOLLOW
         )
+        # Dormindo ela fica parada no centro, e vai ate la junto com os olhos.
+        offsetX *= self.presenca.value
+        offsetY *= self.presenca.value
         # Fora da fala a mola ja descansa em zero; nao precisa de um "se".
         drive = self.mouthOpen * MOUTH_MOOD_GAIN.get(self.currentExpression, 1.0)
         rounded = max(0.0, self.vowel)
@@ -818,12 +825,11 @@ class EyeAnimator:
 
     def faceDrift(self) -> tuple[float, float]:
         """Deriva lenta comum a olhos e boca: a face se move como um corpo so."""
-        if self.sleeping:
-            return 0.0, 0.0
         t = self.clock
+        presenca = self.presenca.value
         return (
-            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_X * t) * FACE_DRIFT_X,
-            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_Y * t + 1.3) * FACE_DRIFT_Y,
+            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_X * t) * FACE_DRIFT_X * presenca,
+            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_Y * t + 1.3) * FACE_DRIFT_Y * presenca,
         )
 
     def updateSwirl(self, dt: float) -> float:
