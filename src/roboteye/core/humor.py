@@ -19,18 +19,18 @@ from roboteye.core.text import simplificar
 # sozinha ("idiota"). Nas do segundo grupo a palavra também serve para coisas:
 # "onde jogo o lixo" e "que prova chata" não são com ela.
 _FORTE = (
-    r"burr[ao]|idiota|estupid[ao]|imbecil|otari[ao]|babaca|retardad[ao]|trouxa|jument[ao]"
+    r"burr[ao]|idiota|estupid[ao]|imbecil|otari[ao]|babaca|retardad[ao]|trouxa|jumenta"
     r"|cretin[ao]|lesad[ao]|tapad[ao]"
 )
 _DE_COISA = (
     r"inutil|lixo(?! (?:eletronico|organico|reciclavel|seco|toxico))|ridicul[ao]|anta"
-    r"|fei[ao]|chat[ao]|lerd[ao]|ignorante"
+    r"|feia|chata|lerda|ignorante"
 )
 _OFENSA = rf"(?:{_FORTE}|{_DE_COISA})"
 #: O que cabe entre "você" e a ofensa sem mudar de assunto. Lista fechada: em
 #: "você acha física chata" e "você não é burra" a ofensa não é para ela.
 _LIGA = (
-    r"(?:e|eh|esta|ta|foi|parece|ficou|so|muito|mt|mais|tao|bem|meio|pouco|tipo|mesmo|realmente"
+    r"(?:e|eh|esta|ta|foi|parece|ficou|ficando|sendo|virando|so|muito|mt|mais|tao|bem|meio|pouco|tipo|mesmo|realmente"
     r"|uma?|robo|robozinho|maquina|coisa|completa(?:mente)?)"
 )
 _DIRIGIDA = re.compile(
@@ -50,7 +50,8 @@ _NAO_ACHA = re.compile(
     r"|\b(?:disse|disseram|falou|falaram|dizem) (?:que )?(?:voce|vc|tu)\b"
 )
 #: Quem conta que foi ofendido ou se diminui. Bronca aqui é o pior que ela
-#: poderia responder.
+#: poderia responder. Vai até a frase virar para ela: "eu sou o João e você é
+#: uma merda" ainda ofende. Num relato, "vai se ferrar" é o que disseram.
 _SOBRE_SI = re.compile(
     r"\bme (?:cham|xing|sint|sent|ofend|trat)\w*.*?(?=\b(?:voce|vc|tu)\b|$)"
     r"|(?:\beu (?:sou|fui|era|estou|to|tava)|^sou)\b.*?(?=\b(?:voce|vc|tu|vai|va)\b|$)"
