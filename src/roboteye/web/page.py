@@ -326,6 +326,7 @@ PAGE = """<!doctype html>
 <script>
 let PIN = "";
 let PENSANDO = false;
+const RELOGIOS = [];  // as consultas repetidas, desligadas quando o PIN deixa de valer
 const SALVO = {};  // o que o robo tem gravado, para enviar so o que mudou
 const $ = (id) => document.getElementById(id);
 const CAMPOS = ["ROBOTEYE_OLLAMA_HOST","ROBOTEYE_LLM_MODEL","ROBOTEYE_PERSONA","ROBOTEYE_VOICE",
@@ -339,9 +340,17 @@ async function api(rota, corpo) {
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
   });
   const dados = await r.json().catch(() => ({erro: "resposta ilegivel"}));
+  // O PIN mudou (o robo reiniciou): insistir com o velho so bloquearia esta aba.
+  if (r.status === 401) sair(dados.erro);
   // Algumas rotas respondem 200 com `erro`; quem traz `ok` trata o seu.
   if (!r.ok || (dados.erro && dados.ok === undefined)) throw new Error(dados.erro || ("erro " + r.status));
   return dados;
+}
+function sair(motivo) {
+  for (const relogio of RELOGIOS.splice(0)) clearInterval(relogio);
+  clearInterval(window._rapido);
+  $("conteudo").hidden = true; $("entrada").hidden = false;
+  mostrar("erroPin", motivo, "ruim");
 }
 function mostrar(id, texto, classe) { const el = $(id); el.textContent = texto; el.className = "aviso " + (classe || "neutro"); }
 
@@ -363,12 +372,7 @@ async function carregar() {
   for (const p of estado.personas) { const o = document.createElement("option"); o.value = p; o.textContent = p; persona.append(o); }
   pintarFalas(estado.conversa);
   $("blocoAtualizar").style.display = estado.atualizacao && estado.atualizacao.disponivel ? "" : "none";
-  if (!window._relogioConversa) window._relogioConversa = setInterval(atualizarConversa, 3000);
-  atualizarPainel();
-  if (!window._relogioPainel) window._relogioPainel = setInterval(atualizarPainel, 6000);
-  if (!window._relogioControle) window._relogioControle = setInterval(async () => {
-    try { pintarControle((await api("/api/robo")).controle); } catch (e) {}
-  }, 2000);
+  if (!RELOGIOS.length) RELOGIOS.push(setInterval(atualizarConversa, 3000), setInterval(atualizarPainel, 2000));
   for (const campo of CAMPOS) {
     // Sem valor no .env o campo fica em branco: mostrar a primeira opcao da lista
     // seria dizer que e ela que vale, e salvar a gravaria.
@@ -428,6 +432,7 @@ function pollRapido() {
   }, 900);
 }
 async function atualizarConversa() {
+  if (document.hidden) return;
   try { const estado = await api("/api/state"); pintarFalas(estado.conversa); } catch (e) {}
 }
 
@@ -460,6 +465,8 @@ function pintarControle(c) {
     .map((u,i) => `<span style="opacity:${(1-i*0.075).toFixed(2)}">${SETAS[u.direcao]||"?"}</span>`).join("");
 }
 async function atualizarPainel() {
+  // Cada leitura custa CPU ao robo: so com o painel a vista.
+  if (document.hidden || !$("ajustes").open) return;
   let r; try { r = await api("/api/robo"); } catch (e) { return; }
   const partes = [];
   if (r.temperatura !== null) {
@@ -523,6 +530,7 @@ async function reiniciar() {
   try { const r = await api("/api/restart", {}); mostrar("resSalvar", r.ok ? "reiniciado." : ("nao reiniciou: " + r.erro), r.ok ? "ok" : "ruim"); }
   catch (e) { mostrar("resSalvar", e.message, "ruim"); }
 }
+$("ajustes").addEventListener("toggle", atualizarPainel);
 $("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") entrar(); });
 </script>
 </body>

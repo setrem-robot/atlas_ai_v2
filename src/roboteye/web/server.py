@@ -24,6 +24,7 @@ isso.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import secrets
@@ -333,6 +334,7 @@ def robo(config: WebConfig) -> dict[str, Any]:
 UPDATE_UNIT = "roboteye-update.service"
 
 
+@functools.cache  # nao muda com o robo rodando, e a pagina pergunta a cada 3 s
 def atualizacaoInstalada() -> bool:
     """Se ha um robo instalado como servico, com o atualizador junto.
 

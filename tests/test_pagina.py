@@ -55,3 +55,11 @@ def testNomeDoCelularNaoViraHtml(rodar) -> None:
     painel = rodar("nome")["vistos"]["estadoRobo"]["html"]
     assert "onerror" in painel
     assert "<img" not in painel
+
+
+def testPinRecusadoVoltaParaAEntradaEParaDeConsultar(rodar) -> None:
+    """Consultando com o PIN velho, a aba se bloqueava sozinha sem parar."""
+    fim = rodar("pinVelho")
+    assert fim["relogios"] == 0
+    assert fim["vistos"]["entrada"]["escondido"] is False
+    assert fim["vistos"]["conteudo"]["escondido"] is True

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -29,8 +30,23 @@ TEMPERATURA_ALERTA = 75.0
 DISCO_MINIMO_GB = 1.0
 
 
+#: Por quanto tempo o mesmo retrato serve. Sao tres processos por leitura, e
+#: cada aba aberta pede uma a cada 2 s, na CPU que o modelo usa para pensar.
+VALIDADE_S = 5.0
+_lock = threading.Lock()
+_ultimo: tuple[float, dict] | None = None
+
+
 def instantaneo(repoDir: Path) -> dict:
-    """Um retrato do robo agora, para a pagina mostrar."""
+    """Um retrato recente do robo, para a pagina mostrar."""
+    global _ultimo
+    with _lock:
+        if _ultimo is None or time.monotonic() - _ultimo[0] > VALIDADE_S:
+            _ultimo = (time.monotonic(), medir(repoDir))
+        return dict(_ultimo[1])
+
+
+def medir(repoDir: Path) -> dict:
     return {
         "temperatura": temperatura(),
         "temperatura_alerta": TEMPERATURA_ALERTA,
