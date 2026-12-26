@@ -13,7 +13,7 @@ import pytest
 from roboteye.config import ConfigError
 from roboteye.web import ConfigServer, WebConfig, envfile, generatePin
 from roboteye.web.conversa import ConversaWeb
-from roboteye.web.server import MAX_ATTEMPTS, Gatekeeper, validate
+from roboteye.web.server import MAX_ATTEMPTS, MAX_ENDERECOS, Gatekeeper, validate
 
 EXEMPLO = """\
 # Comentario que explica a chave
@@ -265,6 +265,16 @@ def testAbaComPinVelhoNaoTrancaOsOutros() -> None:
         assert not porta.allows("000000", "10.0.0.5")
     assert not porta.allows("123456", "10.0.0.5"), "quem errou demais espera"
     assert porta.allows("123456", "10.0.0.9"), "outro celular não tem nada com isso"
+
+
+def testMuitosEnderecosComErroNaoSoltamQuemEstaBloqueado() -> None:
+    porta = Gatekeeper("123456")
+    for _ in range(MAX_ATTEMPTS):
+        porta.allows("000000", "10.0.0.5")
+    for n in range(MAX_ENDERECOS * 2):
+        porta.allows("000000", f"10.0.1.{n}")
+    assert not porta.allows("123456", "10.0.0.5")
+    assert len(porta.erros) <= MAX_ENDERECOS
 
 
 def testPinTemSeisDigitos() -> None:

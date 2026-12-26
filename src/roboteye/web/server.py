@@ -80,7 +80,8 @@ EDITABLE = (
 )
 
 
-#: Quantos enderecos com erro lembrar; passou disso, esquece todos.
+#: Quantos enderecos com erro lembrar. Passou disso, sai um sem bloqueio; se
+#: todos estao bloqueados, o que ia ser solto primeiro.
 MAX_ENDERECOS = 256
 #: Teto de um pedido. A configuracao inteira tem uns 2 KB.
 CORPO_MAXIMO = 64 * 1024
@@ -139,8 +140,8 @@ class Gatekeeper:
                 logger.warning(
                     "PIN errado %d vezes; pausando por %ds", MAX_ATTEMPTS, LOCKOUT_SECONDS
                 )
-            if len(self.erros) >= MAX_ENDERECOS:
-                self.erros.clear()
+            if origem not in self.erros and len(self.erros) >= MAX_ENDERECOS:
+                del self.erros[min(self.erros, key=lambda o: self.erros[o][1])]
             self.erros[origem] = (falhas, bloqueadoAte)
             return False
 
