@@ -92,6 +92,8 @@ def test_divisao_por_zero() -> None:
         ("quanto é dez por cento de duzentos", "20"),
         ("quanto é 5% de 2500", "125"),
         ("quanto é um dividido por mil", "0,001"),
+        ("5 mais -3", "2"),
+        ("-5 menos -3", "menos 2"),
         ("quanto é um dividido por três mil", "mais ou menos 0,0003"),
     ],
 )
@@ -107,6 +109,7 @@ def test_metade_dobro_e_porcentagem(pergunta: str, resultado: str) -> None:
         "quanto é " + "9" * 400 + " dividido por 3",  # estourava o float
         "quanto é 999999999 ao cubo",  # a voz nao tem nome para isto
         "metade de mim quer ir",
+        "raiz quadrada de -9",  # respondia 3
         "como calcular 10 por cento de 200",
     ],
 )

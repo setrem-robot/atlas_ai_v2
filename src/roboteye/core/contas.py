@@ -134,6 +134,12 @@ def numero(texto: str) -> int | None:
     return None if anterior in ("", "e") else total + atual
 
 
+def _operando(texto: str) -> int | None:
+    """O numero de um lado da conta, que pode ser negativo: "5 mais -3"."""
+    valor = numero(texto.removeprefix("menos "))
+    return -valor if valor is not None and texto.startswith("menos ") else valor
+
+
 def _falado(valor: float) -> str:
     """Numero com digitos e virgula decimal, como o locutor sabe ler."""
     if valor == int(valor):
@@ -154,9 +160,10 @@ def responder(pergunta: str) -> str | None:
     # "é" e verbo e "e" soma ("vinte e um"); sem acento os dois ficam iguais. O
     # verbo do comeco ("quanto é") o `_PEDIDO` consome; outro adiante quer dizer
     # que a frase nao e so a conta ("dois mais dois é quatro").
-    s = simplificar(re.sub(r"\bé\b", "eh", pergunta.lower()).replace("%", " por cento"))
+    s = re.sub(r"\bé\b", "eh", pergunta.lower()).replace("%", " por cento")
+    s = simplificar(re.sub(r"(?<!\w)-(?=\d)", "menos ", s))  # o sinal some na limpeza
     if m := _BINARIA.match(s):
-        a, b = numero(m["a"]), numero(m["b"])
+        a, b = _operando(m["a"]), _operando(m["b"])
         if a is None or b is None:
             return None
         op = _OPERACAO[m["op"]]
