@@ -68,3 +68,26 @@ def test_conta_piadas_sem_repetir(piadas: Piadas) -> None:
     contadas = [piadas.responder("me conta uma piada", float(i)) for i in range(len(PIADAS))]
     assert sorted(contadas) == sorted(PIADAS)  # um baralho inteiro antes de repetir
     assert all(riu(piada or "") for piada in contadas)  # e ri no fim de cada uma
+
+
+def test_falso_comeco_de_piada_fica_com_o_modelo(piadas: Piadas) -> None:
+    for texto in (
+        "você conhece essa música",
+        "como faz pavê",
+        "não conta uma piada",
+        "não me conta piada agora",
+    ):
+        assert piadas.responder(texto, 0.0) is None, texto
+    assert piadas.responder("escuta essa", 0.0) is not None
+
+
+def test_pergunta_nova_no_lugar_do_fim_da_piada_nao_faz_rir(piadas: Piadas) -> None:
+    piadas.responder("o que é o que é cai em pé e corre deitado", 0.0)
+    assert piadas.responder("qual é a capital da argentina", 5.0) is None
+    assert piadas.responder("a chuva", 8.0) is None  # e a espera acabou ali
+
+
+def test_por_que_transcrito_no_lugar_de_porque_ainda_e_o_fim(piadas: Piadas) -> None:
+    piadas.responder("vou te contar uma piada", 0.0)
+    piadas.responder("por que a galinha atravessou a rua", 3.0)
+    assert piadas.responder("por que ela queria chegar do outro lado", 6.0) in RISOS
