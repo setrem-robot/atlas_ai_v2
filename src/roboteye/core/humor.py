@@ -16,23 +16,69 @@ from roboteye.core.palavrasProibidas import xingamentoEm
 from roboteye.core.text import simplificar
 
 # Ofensa só conta dita a ela ("você é burra", "sua idiota", "robô inútil") ou
-# sozinha ("idiota"): "onde jogo o lixo" não é xingamento.
-_OFENSA = (
-    r"(burr[ao]|idiota|estupid[ao]|imbecil|otari[ao]|babaca|retardad[ao]|inutil|lixo"
-    r"|ridicul[ao]|trouxa|anta|jumenta|cretin[ao]|feia|chata|lerda|lesad[ao]|tapad[ao]|ignorante)"
+# sozinha ("idiota"). Nas do segundo grupo a palavra também serve para coisas:
+# "onde jogo o lixo" e "que prova chata" não são com ela.
+_FORTE = (
+    r"burr[ao]|idiota|estupid[ao]|imbecil|otari[ao]|babaca|retardad[ao]|trouxa|jument[ao]"
+    r"|cretin[ao]|lesad[ao]|tapad[ao]"
+)
+_DE_COISA = (
+    r"inutil|lixo(?! (?:eletronico|organico|reciclavel|seco|toxico))|ridicul[ao]|anta"
+    r"|fei[ao]|chat[ao]|lerd[ao]|ignorante"
+)
+_OFENSA = rf"(?:{_FORTE}|{_DE_COISA})"
+#: O que cabe entre "você" e a ofensa sem mudar de assunto. Lista fechada: em
+#: "você acha física chata" e "você não é burra" a ofensa não é para ela.
+_LIGA = (
+    r"(?:e|eh|esta|ta|foi|parece|ficou|so|muito|mt|mais|tao|bem|meio|pouco|tipo|mesmo|realmente"
+    r"|uma?|robo|robozinho|maquina|coisa|completa(?:mente)?)"
 )
 _DIRIGIDA = re.compile(
-    rf"\b(voce|vc|tu|ce|sua|seu|robo|robozinho|atlas|que|como|ta|e uma?)\b"
-    rf"(\s+\w+){{0,2}}\s+{_OFENSA}\b"
+    rf"\b(?:voce|vc|tu|ce|robo|robozinho|atlas) (?:{_LIGA} ){{0,5}}{_OFENSA}\b"
+    rf"|\b(?:sua|seu) (?:robo )?{_OFENSA}\b"
+    rf"|\b(?:para|deixa) de ser (?:tao )?{_OFENSA}\b"
+    rf"|\bque {_OFENSA} (?:que )?(?:voce|vc|tu)\b"
 )
-_SOZINHA = re.compile(rf"^(\w+\s+)?{_OFENSA}(\s+\w+)?$")
+_SOZINHA = re.compile(
+    rf"^(?:(?:que|e|eh|ta|muito|nossa|mas|sai|vai) )*"
+    rf"(?:{_FORTE}|inutil|lixo|ridicula|anta|feia|chata|lerda|ignorante)"
+    rf"(?: (?:hein|demais|mesmo|viu|ne|robo|atlas))?$"
+)
+#: "não acho você burra", "disseram que você é chata": a pessoa conta, não ofende.
+_NAO_ACHA = re.compile(
+    r"\bnao (?:te )?(?:acho|disse|falei|quis dizer) (?:que )?(?:voce|vc|tu)\b"
+    r"|\b(?:disse|disseram|falou|falaram|dizem) (?:que )?(?:voce|vc|tu)\b"
+)
+#: Quem conta que foi ofendido ou se diminui. Bronca aqui é o pior que ela
+#: poderia responder.
+_SOBRE_SI = re.compile(
+    r"\bme (?:cham|xing|sint|sent|ofend|trat)\w*|\beu (?:sou|fui|era|estou|to|tava)\b|^sou\b"
+)
+#: Pergunta sobre a palavra, não com a palavra.
+_SOBRE_A_PALAVRA = re.compile(
+    rf"\bo que (?:significa|quer dizer)\b|\bsignificado\b|\bsinonimo\b|\bquem escreveu\b"
+    rf"|\bcomo se (?:escreve|fala|diz)\b|\bo que e (?:(?:ser|uma?) )*{_OFENSA}$"
+)
+#: Palavras da lista proibida com uso sério: só ofendem se o convite é para ela.
+_CONVITE = re.compile(r"\b(?:manda|mostra|quer|vamos|comigo|contigo|voce|vc)\b")
+_USO_SERIO = re.compile(r"\b(?:trans(?:ar|ou|ando|amos)|porno|pornografi\w*|nudes?)\b")
+_NAO_E_COM_ELA = re.compile(r"\bcu\b(?=.*\bcobre\b)|\bque (?!voce|vc|tu)(?:\w+ ){0,3}morra\b")
 
 
 def xingou(texto: str) -> bool:
     """A pessoa xingou ou ofendeu o robô?"""
     s = simplificar(texto)
+    if _SOBRE_A_PALAVRA.search(s):
+        return False
+    if _SOZINHA.search(s) or (_DIRIGIDA.search(s) and not _NAO_ACHA.search(s)):
+        return True
+    if _SOBRE_SI.search(s):
+        return False
     # Palavrão, preconceito, ameaça: xingamento em qualquer lugar da frase.
-    return xingamentoEm(s) or bool(_DIRIGIDA.search(s) or _SOZINHA.search(s))
+    s = _NAO_E_COM_ELA.sub(" ", s)
+    if not _CONVITE.search(s):
+        s = _USO_SERIO.sub(" ", s)
+    return xingamentoEm(s)
 
 
 #: Uma risada escrita: "haha", "hahaha", "ha ha", "kkkk", "rsrs", "hehe", "rá rá".
