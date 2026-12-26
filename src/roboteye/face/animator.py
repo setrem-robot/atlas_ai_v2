@@ -517,7 +517,11 @@ class EyeAnimator:
         if not self.sleeping:
             return
         self.sleeping = False
-        self.queuedBlinks = WAKE_BLINKS
+        # A primeira piscada vem assim que os olhos abrem; antes, so a fila era
+        # armada, e ela esperava a proxima piscada sorteada, segundos depois.
+        self.blinkClock = 0.0
+        self.nextBlink = MORPH_DURATION
+        self.queuedBlinks = WAKE_BLINKS - 1
         self.retarget(MORPH_DURATION)
 
     def toggleSleep(self) -> None:

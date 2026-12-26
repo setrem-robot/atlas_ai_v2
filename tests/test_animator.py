@@ -600,6 +600,18 @@ class TestTrocasSemSalto:
         assert max(xs) - min(xs) < 0.1
 
 
+def testAcordarPiscaLogo(animator: EyeAnimator) -> None:
+    animator.sleep()
+    avancar(animator, 2.0)
+    animator.wake()
+    fases = []
+    for _ in range(int(1.4 * 60)):
+        animator.update(PASSO)
+        fases.append(animator.blinkPhase)
+    fechadas = sum(a == "open" != b or (a, b) == ("opening", "closing") for a, b in pairwise(fases))
+    assert fechadas == 2
+
+
 class TestOuvir:
     @pytest.mark.parametrize("semente", range(5))
     def testNaoDesviaOOlharDeQuemFala(self, semente: int) -> None:
