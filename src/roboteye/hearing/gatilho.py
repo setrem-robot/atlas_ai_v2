@@ -27,6 +27,8 @@ import re
 import time
 import unicodedata
 
+from roboteye.core.humor import soRiu, xingou
+
 #: Palavras que costumam vir grudadas no nome e nao fazem parte da pergunta. So
 #: inteiras: cortando pelo comeco do texto, "perguntaram quem e voce" chegava ao
 #: modelo como "ram quem e voce".
@@ -138,6 +140,7 @@ def simplificar(texto: str) -> str:
 #: Uma palavra só que ainda é conversa: cumprimento, agradecimento, resposta.
 UMA_PALAVRA_QUE_VALE = frozenset(
     {"oi", "ola", "opa", "obrigado", "obrigada", "valeu", "tchau", "sim", "nao", "beleza"}
+    | {"desculpa", "desculpe", "perdao", "piada", "ajuda", "horas"}
 )
 
 
@@ -150,4 +153,7 @@ def pareceRuido(pergunta: str) -> bool:
     Pi: "aí" -> "Atlas, o Eduardo Goetz está no décimo catorze semestre...").
     """
     palavras = simplificar(pergunta).split()
-    return len(palavras) == 1 and palavras[0] not in UMA_PALAVRA_QUE_VALE
+    if len(palavras) != 1 or palavras[0] in UMA_PALAVRA_QUE_VALE:
+        return False
+    # Ofensa e risada tem resposta pronta, que nao passa pelo modelo.
+    return not (xingou(pergunta) or soRiu(pergunta))

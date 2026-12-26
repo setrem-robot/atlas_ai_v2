@@ -156,3 +156,9 @@ class TestPareceRuido:
 
         for fala in ("olá", "Obrigado", "não", "quanto é um mais cinco", "que horas são"):
             assert not pareceRuido(fala), fala
+
+    def testPalavraComRespostaProntaPassa(self) -> None:
+        from roboteye.hearing.gatilho import pareceRuido
+
+        for fala in ("desculpa", "idiota", "piada", "kkkk", "ajuda", "horas"):
+            assert not pareceRuido(fala), fala
