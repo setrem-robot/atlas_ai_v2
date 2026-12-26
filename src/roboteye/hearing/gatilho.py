@@ -27,8 +27,20 @@ import re
 import time
 import unicodedata
 
-#: Palavras que costumam vir grudadas no nome e nao fazem parte da pergunta.
-_RESTOS = ("me diga", "diga", "responda", "por favor", "pergunta")
+#: Palavras que costumam vir grudadas no nome e nao fazem parte da pergunta. So
+#: inteiras: cortando pelo comeco do texto, "perguntaram quem e voce" chegava ao
+#: modelo como "ram quem e voce".
+_RESTOS = re.compile(r"(?:(?:me diga|diga|responda|por favor|pergunta)\b[\s,.?!]*)+", re.IGNORECASE)
+
+#: O que se diz a alguem com o nome no fim: "muito obrigado, Atlas". Precisa ser
+#: a frase inteira, senao o fim da conversa dos outros viraria assunto com ela.
+#: "Oi, Atlas" fica de fora de proposito: isso e chamar, e a pergunta vem depois.
+_CORTESIA = re.compile(
+    r"(?:(?:muito|me|ta|ok|entao|ah|mas) )*"
+    r"(?:obrigad[oa]|brigad[oa]|valeu|tchau|desculp[ae]|perdao|foi mal"
+    r"|bom dia|boa (?:tarde|noite)|ate (?:mais|logo|amanha))"
+    r"(?: (?:tchau|viu|mesmo|entao|valeu))*"
+)
 
 #: Quanto tempo o robo continua ouvindo depois de ser chamado. Oito segundos
 #: cobrem "Atlas!" seguido de alguem pensando na pergunta; muito mais que isso e
@@ -77,10 +89,14 @@ def dirigidoAoRobo(
     if not palavra.strip():
         return limpo
 
-    alvo = simplificar(palavra)
-    palavras = simplificar(limpo).split()
+    # Procurar o nome no proprio texto, e nao numa lista de palavras a parte: um
+    # hifen ("guarda-chuva") fazia as duas contagens discordarem, e o corte caia
+    # no lugar errado.
+    alvo = simplificar(palavra).strip()
+    limpo = unicodedata.normalize("NFC", limpo)
+    nome = next((p for p in re.finditer(r"\w+", limpo) if simplificar(p.group()) == alvo), None)
 
-    if alvo not in palavras:
+    if nome is None:
         # Sem o nome, so passa quem chegou dentro da janela — e responder fecha
         # a janela, para a conversa ao lado nao emendar na proxima frase.
         if conversa is not None and conversa.aberta(agora):
@@ -93,11 +109,13 @@ def dirigidoAoRobo(
 
     # Tudo que veio depois do nome e a pergunta. Antes dele costuma ser o final
     # de outra frase ("...entao a gente pergunta, Atlas, quantos alunos tem?").
-    corte = palavras.index(alvo) + 1
-    pergunta = " ".join(limpo.split()[corte:]).strip(" ,.?!")
-    for resto in _RESTOS:
-        if pergunta.lower().startswith(resto):
-            pergunta = pergunta[len(resto) :].strip(" ,.?!")
+    pergunta = limpo[nome.end() :].strip(" ,.?!")
+    if resto := _RESTOS.match(pergunta):
+        pergunta = pergunta[resto.end() :]
+    if not pergunta:
+        antes = limpo[: nome.start()].strip(" ,.?!")
+        if _CORTESIA.fullmatch(" ".join(simplificar(antes).split())):
+            return antes
 
     # So o nome, sem mais nada, e alguem chamando. Com a janela aberta, o certo e
     # ficar esperando a pergunta — responder "atlas" faria ela falar por cima de
