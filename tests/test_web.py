@@ -89,6 +89,13 @@ class TestEnvFile:
         ]
         assert set(valores) == {"dora"}
 
+    @pytest.mark.parametrize("quebra", ["\n", "\r", "\x0b", "\u2028"])
+    def testQuebraDeLinhaNaoCriaOutraChave(self, env: Path, quebra: str) -> None:
+        """`modelo\\nROBOTEYE_WEB_PIN=1` gravava o PIN por uma chave permitida."""
+        with pytest.raises(ValueError, match="quebra de linha"):
+            envfile.update(env, {"ROBOTEYE_LLM_MODEL": f"m{quebra}ROBOTEYE_WEB_PIN=1"})
+        assert env.read_text(encoding="utf-8") == EXEMPLO
+
     def testEscritaEAtomica(self, env: Path, monkeypatch) -> None:
         """Se a energia cair no meio, sobra o arquivo antigo — não meio arquivo."""
         original = env.read_text(encoding="utf-8")
