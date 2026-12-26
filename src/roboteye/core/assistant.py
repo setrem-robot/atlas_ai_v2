@@ -14,6 +14,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from collections.abc import Iterator
 
 from roboteye.core.braveza import Braveza
 from roboteye.core.contas import responder as responderConta
@@ -78,7 +79,13 @@ class Assistant:
         #: Xingamento respondido bravo, sem o modelo (`core/braveza.py`).
         self.braveza = Braveza()
 
-        self.inbox: queue.Queue[str | None] = queue.Queue()
+        #: Cada item leva o turno em que foi pedido; ver `cancelado`.
+        self.inbox: queue.Queue[tuple[str, int] | None] = queue.Queue()
+        #: Sobe a cada pergunta nova e a cada interrupcao. Calar o locutor nao
+        #: basta: o modelo segue escrevendo, e as frases que ele fecha depois
+        #: entrariam na fila ja limpa, por cima da resposta nova.
+        self.turno = 0
+        self.turnoLock = threading.RLock()
         self.thread: threading.Thread | None = None
         self.busy = threading.Event()
         self.closing = threading.Event()
@@ -119,9 +126,9 @@ class Assistant:
             return
 
         # Barge-in: quem fala por ultimo e o usuario.
-        self.speaker.interrupt()
+        turno = self.cancelarTurno()
         self.bus.publish(UserMessage(text=message))
-        self.inbox.put(message)
+        self.inbox.put((message, turno))
 
     def sayDirectly(self, text: str) -> None:
         """Faz o robo falar um texto fixo, sem passar pelo modelo.
@@ -137,7 +144,37 @@ class Assistant:
 
     def interrupt(self) -> None:
         """Cala a fala em andamento sem descartar o historico."""
-        self.speaker.interrupt()
+        self.cancelarTurno()
+
+    def cancelarTurno(self) -> int:
+        """Cala a voz e invalida a resposta em curso. Devolve o turno novo."""
+        with self.turnoLock:
+            self.turno += 1
+            self.speaker.interrupt()
+            return self.turno
+
+    def cancelado(self, turno: int) -> bool:
+        return turno != self.turno
+
+    def dizer(self, sentence: str, turno: int) -> bool:
+        """Manda a frase para a voz, se o turno ainda vale.
+
+        Sob o cadeado de `cancelarTurno`: uma pergunta que chegasse entre
+        conferir e falar deixaria passar uma frase da resposta velha.
+        """
+        with self.turnoLock:
+            if self.cancelado(turno):
+                return False
+            self.speaker.say(sentence)
+            return True
+
+    def enquantoVale(self, tokens: Iterator[str], turno: int) -> Iterator[str]:
+        """O fluxo do modelo, ate o turno ser cancelado."""
+        for token in tokens:
+            if self.cancelado(turno):
+                logger.info("resposta interrompida: a pessoa ja seguiu adiante")
+                return
+            yield token
 
     @property
     def memory(self) -> ConversationMemory:
@@ -200,17 +237,17 @@ class Assistant:
     def run(self) -> None:
         logger.debug("assistente iniciado (llm=%s)", self.llm.name)
         while True:
-            message = self.inbox.get()
-            if message is None:
+            item = self.inbox.get()
+            if item is None:
                 break
 
             # Se o usuario mandou varias mensagens de uma vez, responde so a ultima.
-            message = self.latest(message)
+            message, turno = self.latest(item)
 
             self.busy.set()
             respondeu = False
             try:
-                self.handleTurn(message)
+                self.handleTurn(message, turno)
                 respondeu = True
             except LLMError as exc:
                 self.report(exc, source="llm")
@@ -242,19 +279,21 @@ class Assistant:
         logger.error("falha em %s: %s", source, exc)
         self.bus.publish(ErrorOccurred(message=str(exc), source=source))
 
-    def latest(self, message: str) -> str:
+    def latest(self, item: tuple[str, int]) -> tuple[str, int]:
         """Descarta mensagens enfileiradas mais antigas, mantendo a ultima."""
         while True:
             try:
                 queued = self.inbox.get_nowait()
             except queue.Empty:
-                return message
+                return item
             if queued is None:
                 self.inbox.put(None)
-                return message
-            message = queued
+                return item
+            item = queued
 
-    def handleTurn(self, message: str) -> None:
+    def handleTurn(self, message: str, turno: int | None = None) -> None:
+        if turno is None:
+            turno = self.turno
         logger.info("usuario: %s", truncate(message))
         agora = time.monotonic()
         if self.ultimoTurno is not None and agora - self.ultimoTurno > self.esquecerAposS:
@@ -277,7 +316,8 @@ class Assistant:
             # Sem `ThinkingStarted`: nao ha o que pensar, e a cara de pensativa
             # antes de rir de uma piada desmancharia a graca. O microfone pausa
             # do mesmo jeito, no `SpeechStarted` da fala.
-            self.speaker.say(pronta)
+            if not self.dizer(pronta, turno):
+                return
             self.memoryStore.addAssistant(pronta)
             self.bus.publish(AssistantReply(text=pronta))
             self.speaker.endTurn()
@@ -288,7 +328,9 @@ class Assistant:
 
         spoken: list[str] = []
         ditas: set[str] = set()
-        tokens = pararNoLaco(self.llm.streamReply(self.memoryStore.buildPrompt()))
+        tokens = pararNoLaco(
+            self.enquantoVale(self.llm.streamReply(self.memoryStore.buildPrompt()), turno)
+        )
         for sentence in streamSentences(tokens):
             sentence = cortarLaco(sentence)
             # O modelo pequeno as vezes entra em laco e repete a mesma frase:
@@ -309,10 +351,17 @@ class Assistant:
                 if TROCA_GENTIL in spoken:
                     continue
                 sentence = TROCA_GENTIL
+            if not self.dizer(sentence, turno):
+                break
             spoken.append(sentence)
-            self.speaker.say(sentence)
 
         reply = " ".join(spoken).strip()
+        if self.cancelado(turno):
+            # O que ela chegou a dizer fica no historico; nao vira resposta na
+            # tela, que ja espera a da pergunta nova.
+            self.memoryStore.addAssistant(reply)
+            self.speaker.endTurn()
+            return
         if not reply:
             logger.warning("o modelo devolveu uma resposta vazia")
             self.speaker.endTurn()

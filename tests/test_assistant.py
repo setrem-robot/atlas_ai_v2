@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 from roboteye.core.events import (
@@ -182,6 +183,69 @@ class TestAssistant:
         assistant.interrupt()
 
         assert sink.stops >= 1
+
+
+class LLMLento:
+    """Escreve a primeira frase, avisa e so continua quando o teste deixa."""
+
+    name = "lento"
+
+    def __init__(self) -> None:
+        self.comecou = threading.Event()
+        self.liberar = threading.Event()
+        self.prompts: list[list[str]] = []
+
+    def streamReply(self, messages):
+        self.prompts.append([m.content for m in messages])
+        if messages[-1].content != "pergunta velha":
+            yield "Esta e a resposta da pergunta nova."
+            return
+        yield "Primeira frase da resposta velha. "
+        self.comecou.set()
+        self.liberar.wait(5)
+        yield "Segunda frase da resposta velha. "
+        yield "Terceira frase da resposta velha."
+
+    def isAvailable(self) -> bool:
+        return True
+
+    def close(self) -> None: ...
+
+
+class TestInterrupcao:
+    """Calar a voz nao basta: o modelo segue escrevendo a resposta velha."""
+
+    def testPerguntaNovaCalaARespostaVelha(self, makeAssistant, recorder, monkeypatch) -> None:
+        llm = LLMLento()
+        assistant, _ = makeAssistant(llm)
+        ditas: list[str] = []
+        monkeypatch.setattr(assistant.speaker, "say", ditas.append)
+
+        assistant.submit("pergunta velha")
+        assert llm.comecou.wait(5)
+        assistant.submit("pergunta nova")
+        llm.liberar.set()
+
+        assert recorder.waitFor(AssistantReply, timeout=10)
+        assert ditas[-1] == "Esta e a resposta da pergunta nova."
+        assert not [f for f in ditas if "Segunda" in f or "Terceira" in f]
+        assert len(recorder.ofType(AssistantReply)) == 1
+
+    def testInterruptParaDeFalarAResposta(self, makeAssistant, monkeypatch) -> None:
+        llm = LLMLento()
+        assistant, _ = makeAssistant(llm)
+        ditas: list[str] = []
+        acabou = threading.Event()
+        monkeypatch.setattr(assistant.speaker, "say", ditas.append)
+        monkeypatch.setattr(assistant.speaker, "endTurn", acabou.set)
+
+        assistant.submit("pergunta velha")
+        assert llm.comecou.wait(5)
+        assistant.interrupt()
+        llm.liberar.set()
+
+        assert acabou.wait(5)
+        assert not [f for f in ditas if "Segunda" in f or "Terceira" in f]
 
 
 class TestLinguagemNeutra:
