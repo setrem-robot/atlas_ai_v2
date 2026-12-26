@@ -67,7 +67,7 @@ _UNIDADES = {
 
 _PEDIDO = (
     r"^(?:atlas )?(?:me )?(?:(?:diz|fala|calcula|sabe)(?: pra mim)? )?"
-    r"(?:quanto (?:que )?(?:e|da|seria|fica)|qual(?: e)?(?: o resultado de)?|calcula)?\s*"
+    r"(?:quanto (?:que )?(?:eh?|da|seria|fica)|qual(?: eh?)?(?: o resultado de)?|calcula)?\s*"
 )
 _OPERACAO = {
     "mais": "+",
@@ -88,23 +88,43 @@ _POTENCIA = re.compile(_PEDIDO + r"(?P<a>[\w ]+?) ao (?P<exp>quadrado|cubo)$")
 
 
 def numero(texto: str) -> int | None:
-    """Le um numero escrito por extenso ou com digitos; None se nao for so numero."""
+    """Le um numero escrito por extenso ou com digitos; None se nao for um numero so.
+
+    As partes tem de vir em ordem, como se fala: "cinquenta e seis" e um numero,
+    "dois e quatro" e "vinte trinta" sao dois. Somar qualquer sequencia fazia
+    "dois mais dois é quatro" virar 2 + 6.
+    """
     palavras = texto.split()
     if len(palavras) == 1 and palavras[0].isdigit():
         return int(palavras[0])
     total = atual = 0
-    achou = False
+    #: O proximo valor tem de ser menor que isto: 100 depois da centena, 10
+    #: depois da dezena, nada (0) depois de uma unidade.
+    teto = 1000
+    passouMil = False
+    anterior = ""
     for palavra in palavras:
-        if palavra in _UNIDADES:
-            atual += _UNIDADES[palavra]
-            achou = True
+        if palavra == "e":
+            if anterior in ("", "e"):
+                return None
         elif palavra == "mil":
-            total += (atual or 1) * 1000
-            atual = 0
-            achou = True
-        elif palavra != "e":
+            if passouMil or anterior == "e":
+                return None
+            total, atual, teto, passouMil = (atual or 1) * 1000, 0, 1000, True
+        elif palavra in _UNIDADES:
+            valor = _UNIDADES[palavra]
+            if valor >= teto or (valor == 0 and len(palavras) > 1):
+                return None
+            if atual and anterior != "e":  # "cento vinte": dentro da centena o "e" se fala
+                return None
+            atual += valor
+            # "cento" recebe dezena e "vinte" recebe unidade; "cem" e "doze", nada.
+            completa = palavra != "cem" and valor >= 20
+            teto = (100 if valor >= 100 else 10) if completa else 0
+        else:
             return None
-    return total + atual if achou else None
+        anterior = palavra
+    return None if anterior in ("", "e") else total + atual
 
 
 def _falado(valor: float) -> str:
@@ -118,7 +138,10 @@ def _falado(valor: float) -> str:
 
 def responder(pergunta: str) -> str | None:
     """Resposta pronta se a pergunta for uma conta; None deixa para o modelo."""
-    s = simplificar(pergunta)
+    # "é" e verbo e "e" soma ("vinte e um"); sem acento os dois ficam iguais. O
+    # verbo do comeco ("quanto é") o `_PEDIDO` consome; outro adiante quer dizer
+    # que a frase nao e so a conta ("dois mais dois é quatro").
+    s = simplificar(re.sub(r"\bé\b", "eh", pergunta.lower()))
     if m := _BINARIA.match(s):
         a, b = numero(m["a"]), numero(m["b"])
         if a is None or b is None:
