@@ -41,3 +41,10 @@ def testSalvarSoMandaOQueMudou(rodar) -> None:
     """Voz e persona sem valor no `.env` eram gravadas com a primeira da lista."""
     enviado = [corpo for rota, corpo in rodar("salvar")["pedidos"] if rota == "/api/config"]
     assert enviado == [{"ROBOTEYE_VOICE_GAIN": "1.5"}]
+
+
+def testErroDaAtualizacaoAparece(rodar) -> None:
+    """O servidor responde 200 com `erro`, e a página dizia "atualizando…"."""
+    aviso = rodar("atualizar")["vistos"]["resAtualizar"]
+    assert aviso["texto"] == "sudo recusou"
+    assert "ruim" in aviso["classe"]

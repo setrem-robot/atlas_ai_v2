@@ -339,7 +339,8 @@ async function api(rota, corpo) {
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
   });
   const dados = await r.json().catch(() => ({erro: "resposta ilegivel"}));
-  if (!r.ok) throw new Error(dados.erro || ("erro " + r.status));
+  // Algumas rotas respondem 200 com `erro`; quem traz `ok` trata o seu.
+  if (!r.ok || (dados.erro && dados.ok === undefined)) throw new Error(dados.erro || ("erro " + r.status));
   return dados;
 }
 function mostrar(id, texto, classe) { const el = $(id); el.textContent = texto; el.className = "aviso " + (classe || "neutro"); }
@@ -484,7 +485,7 @@ async function atualizar() {
   if (!confirm("Buscar a versão publicada e reiniciar o robô?")) return;
   mostrar("resAtualizar", "procurando...", "");
   try { await api("/api/atualizar", {}); mostrar("resAtualizar", "atualizando… a página volta em instantes", ""); }
-  catch (e) { mostrar("resAtualizar", e.message, "erro"); }
+  catch (e) { mostrar("resAtualizar", e.message, "ruim"); }
 }
 async function testarIA() {
   mostrar("resIA", "testando...", "neutro");

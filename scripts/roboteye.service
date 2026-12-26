@@ -53,8 +53,9 @@ TimeoutStopSec=10
 # decide quem cede o tempo de CPU nesse momento.
 Nice=-5
 
-# Aperta um pouco a segurança sem atrapalhar o acesso a áudio e vídeo.
-NoNewPrivileges=true
+# Sem `NoNewPrivileges=true`: ele proíbe qualquer `sudo`, e os botões "Atualizar"
+# e "Reiniciar" da página dependem dele. O que se pode pedir por ali é a lista
+# exata de comandos em /etc/sudoers.d/roboteye-update.
 PrivateTmp=true
 
 [Install]
