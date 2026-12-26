@@ -280,7 +280,8 @@ class PonteBLE:
         try:
             comando = json.loads(linha)
         except (json.JSONDecodeError, UnicodeDecodeError):
-            logger.warning("bluetooth: linha invalida %r", linha[:60])
+            # So o tamanho: o conteudo pode ser uma senha com a linha cortada.
+            logger.warning("bluetooth: linha invalida (%d bytes)", len(linha))
             return
         if not isinstance(comando, dict):
             logger.warning("bluetooth: esperava um objeto JSON, veio %s", type(comando).__name__)

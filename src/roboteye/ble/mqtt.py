@@ -62,8 +62,17 @@ class EntregaMqtt:
     def __call__(self, comando: dict) -> None:
         """Entrega um comando. Assinatura combinada com `PonteBLE`."""
         if self.cliente is None:
-            logger.warning("sem conexao com o broker; comando descartado: %s", comando)
+            logger.warning("sem conexao com o broker; comando descartado: %s", rotulo(comando))
             return
         # QoS 1: um comando de direcao perdido e o robo seguindo em frente
         # quando alguem mandou parar.
         self.cliente.publish(self.topico, json.dumps(comando), qos=1)
+
+
+def rotulo(comando: dict) -> str:
+    """O que cabe no log: o tipo do comando, nunca o conteudo.
+
+    Uma linha do celular pode trazer senha de Wi-Fi ou texto de alguem, e o
+    journal guarda isso por semanas.
+    """
+    return str(comando.get("cmd") or comando.get("tipo") or "sem tipo")[:20]

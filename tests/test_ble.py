@@ -6,11 +6,12 @@ pelo BLE, que e logica pura — a mesma que o firmware do ESP32 fazia em C++.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, PonteBLE
+from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, EntregaMqtt, PonteBLE
 from roboteye.ble.nus import MAX_LINHA
 
 
@@ -114,31 +115,45 @@ class TestQuandoOCelularSome:
         assert {"cmd": "F"} not in recebidos
 
 
+CELULAR_A = {"device": "/org/bluez/hci0/dev_AA_AA_AA_AA_AA_AA"}
+CELULAR_B = {"device": "/org/bluez/hci0/dev_BB_BB_BB_BB_BB_BB"}
+
+
 class TestDoisCelulares:
     """O BlueZ aceita mais de um celular, e cada um manda as suas linhas."""
 
-    A = {"device": "/org/bluez/hci0/dev_AA_AA_AA_AA_AA_AA"}
-    B = {"device": "/org/bluez/hci0/dev_BB_BB_BB_BB_BB_BB"}
-
     def testMeiaLinhaDeUmNaoEstragaAParadaDoOutro(self, ponte, recebidos) -> None:
-        ponte.aoReceber(b'{"tipo":"mot', self.B)
-        ponte.aoReceber(b'{"tipo":"parada_emergencia"}\n', self.A)
-        ponte.aoReceber(b'or"}\n', self.B)
+        ponte.aoReceber(b'{"tipo":"mot', CELULAR_B)
+        ponte.aoReceber(b'{"tipo":"parada_emergencia"}\n', CELULAR_A)
+        ponte.aoReceber(b'or"}\n', CELULAR_B)
         assert recebidos == [{"tipo": "parada_emergencia"}, {"tipo": "motor"}]
 
     def testUmConectarNaoApagaALinhaDoOutro(self, ponte, recebidos) -> None:
-        ponte.aoReceber(b'{"cmd":', self.A)
+        ponte.aoReceber(b'{"cmd":', CELULAR_A)
         ponte.aoConectar(SimpleNamespace(address="BB:BB:BB:BB:BB:BB"))
-        ponte.aoReceber(b'"S"}\n', self.A)
+        ponte.aoReceber(b'"S"}\n', CELULAR_A)
         assert recebidos == [{"cmd": "S"}]
 
     def testDesconectarDescartaSoASobraDele(self, ponte, recebidos) -> None:
-        ponte.aoReceber(b'{"cmd":', self.A)
-        ponte.aoReceber(b'{"cmd":', self.B)
+        ponte.aoReceber(b'{"cmd":', CELULAR_A)
+        ponte.aoReceber(b'{"cmd":', CELULAR_B)
         ponte.aoDesconectar("00:00:00:00:00:00", "AA:AA:AA:AA:AA:AA")
-        ponte.aoReceber(b'"F"}\n', self.A)
-        ponte.aoReceber(b'"S"}\n', self.B)
+        ponte.aoReceber(b'"F"}\n', CELULAR_A)
+        ponte.aoReceber(b'"S"}\n', CELULAR_B)
         assert recebidos == [{"tipo": "parada_emergencia"}, {"cmd": "S"}]
+
+
+class TestLogSemConteudo:
+    def testNemLinhaInvalidaNemComandoVaoParaOLog(self, ponte: PonteBLE, monkeypatch) -> None:
+        avisos: list[str] = []
+        for modulo in ("roboteye.ble.nus", "roboteye.ble.mqtt"):
+            monkeypatch.setattr(
+                f"{modulo}.logger.warning", lambda msg, *args: avisos.append(msg % args)
+            )
+        escrever(ponte, b'{"tipo":"wifi","senha":"segredo\n')
+        EntregaMqtt()({"tipo": "wifi", "senha": "segredo"})
+        assert len(avisos) == 2
+        assert "segredo" not in " ".join(avisos)
 
 
 class TestPacoteDeAnuncio:
