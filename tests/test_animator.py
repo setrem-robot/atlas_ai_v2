@@ -601,6 +601,17 @@ class TestTrocasSemSalto:
 
 
 class TestOuvir:
+    @pytest.mark.parametrize("semente", range(5))
+    def testNaoDesviaOOlharDeQuemFala(self, semente: int) -> None:
+        face = EyeAnimator(rng=random.Random(semente))
+        face.setActivity(Expression.LISTENING)
+        avancar(face, 0.3)
+        olhares = []
+        for _ in range(60 * 10):
+            face.update(PASSO)
+            olhares.append(abs(face.gazeX.value))
+        assert max(olhares) < 1
+
     def testOuvindoInclinaACabeca(self, animator: EyeAnimator) -> None:
         animator.setActivity(Expression.LISTENING)
         frame = avancar(animator, 0.6)

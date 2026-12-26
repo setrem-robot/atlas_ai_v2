@@ -1027,6 +1027,10 @@ class EyeAnimator:
             side = self.rng.choice((-1.0, 1.0)) * self.rng.uniform(0.3, 1.0)
             return LOOK_RANGE * THINKING_SPREAD * side, THINKING_LOOK_UP
 
+        if self.activityAtual is Expression.LISTENING:
+            # Ouvindo, ela nao tira o olho de quem fala; so a microssacada segue.
+            return 0.0, 0.0
+
         if self.activityAtual is Expression.SPEAKING:
             # Falando, ela encara quem ouve, com desvios curtos.
             return LOOK_RANGE * self.rng.uniform(-0.22, 0.22), self.rng.uniform(-12.0, 12.0)
