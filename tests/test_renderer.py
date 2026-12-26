@@ -9,6 +9,7 @@ verdade, sem precisar de tela.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 import pytest
 
@@ -20,6 +21,7 @@ pygame = pytest.importorskip("pygame")
 from roboteye.face.animator import EyeFrame
 from roboteye.face.expressions import Expression
 from roboteye.face.layout import EyeLayout
+from roboteye.face.mask import MouthGeometry, mouthField
 from roboteye.face.renderer import HIGH, LOW, MEDIUM, EyeRenderer, qualityFor
 from roboteye.face.shapes import EyeShape, MouthShape, mouthFor, presetFor
 from roboteye.face.theme import Theme
@@ -319,6 +321,15 @@ class TestBoca:
 
 
 class TestMonstro:
+    @pytest.mark.parametrize("dentes", [0.05, 0.5, 1.0])
+    def testSemRiscoSaindoDasPontas(self, dentes: float) -> None:
+        """Além dos cantos havia uma linha a meia opacidade."""
+        boca = replace(mouthFor(Expression.RAGE), teeth=dentes)
+        geometria = MouthGeometry(gridWidth=400, gridHeight=120, mouthWidth=200, mouthHeight=60)
+        campo = mouthField(boca, geometria)
+        assert campo[:, :98].min() > geometria.pixel
+        assert campo[:, 302:].min() > geometria.pixel
+
     def testRageDesenhaFundoEscuroEDentes(self) -> None:
         surface = pygame.Surface((1280, 720))
         layout = EyeLayout.forScreen(1280, 720)
