@@ -141,7 +141,11 @@ SPEECH_HEIGHT = 0.025
 SPEECH_WIDTH = 0.012
 SPEECH_LIFT = 3.0
 SPEECH_ONSET_POP = 1.075
+#: Subida e volta do salto. Sem a subida o olho crescia 20 px num quadro so.
+SPEECH_ONSET_RISE = 0.12
 SPEECH_ONSET_DURATION = 0.3
+#: Com que rapidez o pulso da voz entra no olho e sai dele nas pontas da fala.
+SPEECH_BLEND_RATE = 14.0
 
 # --- pensar ------------------------------------------------------------------
 THINKING_LOOK_UP = -78.0
@@ -388,6 +392,9 @@ class EyeAnimator:
         self.speechLevel: float | None = None
         #: A mesma amplitude depois de suavizada, que e a que move o olho.
         self.speechSmoothed = 0.0
+        #: O ultimo pulso da voz, e quanto dele vale: some aos poucos no fim.
+        self.speechEnvelope = 0.0
+        self.speechWeight = 0.0
         #: Mola da boca (abertura de 0 a ~1 e velocidade), o "calor" da frase e a
         #: vogal corrente; ver `mouthSpeech`.
         self.mouthOpen = 0.0
@@ -552,10 +559,18 @@ class EyeAnimator:
 
         self.morph.update(dt)
         self.speechPop.update(dt)
+        if self.speechPop.done and self.speechPop.target != 1.0:
+            self.speechPop.to(1.0, SPEECH_ONSET_DURATION, easing.easeOutBack)
 
         # A amplitude da voz e medida uma vez por quadro: o olho e a boca pulsam
         # com ela juntos. Medir duas vezes adiantaria o suavizador em dobro.
-        envelope = self.speechDrive(dt) if self.activityAtual is Expression.SPEAKING else 0.0
+        falando = self.activityAtual is Expression.SPEAKING
+        if falando:
+            self.speechEnvelope = self.speechDrive(dt)
+        self.speechWeight = easing.approach(
+            self.speechWeight, 1.0 if falando else 0.0, dt, SPEECH_BLEND_RATE
+        )
+        envelope = self.speechEnvelope * self.speechWeight
         hearing = self.hearingDrive(dt)
 
         left = self.leftFrom.lerp(self.leftTo, self.morph.value)
@@ -611,11 +626,9 @@ class EyeAnimator:
             lift += blink * BLINK_DIP
 
         # -- falar: o olho pulsa junto com a voz ------------------------------
-        if self.activityAtual is Expression.SPEAKING:
-            envelope = speechEnvelope
-            height *= 1.0 + envelope * SPEECH_HEIGHT
-            width *= 1.0 - envelope * SPEECH_WIDTH
-            lift -= envelope * SPEECH_LIFT
+        height *= 1.0 + speechEnvelope * SPEECH_HEIGHT
+        width *= 1.0 - speechEnvelope * SPEECH_WIDTH
+        lift -= speechEnvelope * SPEECH_LIFT
 
         # -- ouvir: o olho cresce um tico com a voz de quem fala --------------
         if hearing > 0.0:
@@ -1019,8 +1032,7 @@ class EyeAnimator:
 
     def beginSpeaking(self) -> None:
         """Um pequeno salto de escala no instante em que a voz comeca."""
-        self.speechPop.snap(SPEECH_ONSET_POP)
-        self.speechPop.to(1.0, SPEECH_ONSET_DURATION, easing.easeOutBack)
+        self.speechPop.to(SPEECH_ONSET_POP, SPEECH_ONSET_RISE, easing.easeOutQuad)
         self.lookAt(0.0, 0.0, 0.18)
         self.gazeClock = 0.0
 

@@ -561,6 +561,21 @@ class TestTrocasSemSalto:
         face.wake()
         assert saltoDaBoca(antes, face.update(PASSO)) < 4
 
+    @pytest.mark.parametrize("semente", range(12))
+    def testComecoEFimDaFala(self, semente: int) -> None:
+        face = EyeAnimator(rng=random.Random(semente), idleAnimations=False)
+        avancar(face, 0.5)
+        face.lookAt(0.0, 0.0, 0.0)
+        antes = face.update(PASSO)
+        face.setActivity(Expression.SPEAKING)
+        face.setSpeechLevel(0.0)
+        for _ in range(60):
+            depois = face.update(PASSO)
+            assert abs(depois.left.height - antes.left.height) * 256 < 8
+            antes = depois
+        face.setActivity(None)
+        assert abs(face.update(PASSO).left.height - antes.left.height) * 256 < 3
+
 
 class TestOuvir:
     def testOuvindoInclinaACabeca(self, animator: EyeAnimator) -> None:
