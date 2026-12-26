@@ -82,7 +82,9 @@ class FaceApp:
         #: ouve. Opcional: sem ele a escuta so muda a expressao.
         self.hearingLevel = hearingLevel
         self.events: queue.Queue[Event] = queue.Queue()
-        self.running = False
+        # Ja nasce ligado, e `run` nao mexe nele: um pedido de parada pode chegar
+        # enquanto a janela abre, e ligar so no laco apagaria o pedido.
+        self.running = True
         # A linha de ajuda (teclas e FPS) nasce escondida: e para quem mexe no
         # robo, e no robo exposto ela era texto tecnico em cima da cara. H mostra.
         self.showHint = showHint
@@ -153,7 +155,6 @@ class FaceApp:
         self.createWindow()
         assert self.renderer is not None and self.clock is not None
 
-        self.running = True
         try:
             while self.running:
                 dt = self.clock.tick(self.settings.fps) / 1000.0

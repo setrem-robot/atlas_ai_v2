@@ -47,7 +47,43 @@ def rodarPor(face: FaceApp, segundos: float = 0.4) -> None:
         parar.cancel()
 
 
+def pararNaAbertura(face: FaceApp, bus: EventBus) -> None:
+    """O pedido chega de outra thread enquanto a janela ainda abre."""
+    abrir = face.createWindow
+
+    def abrirEPedir() -> None:
+        abrir()
+        face.requestStop()
+
+    face.createWindow = abrirEPedir
+
+
 class TestFaceApp:
+    @pytest.mark.parametrize(
+        "pedir",
+        [
+            lambda face, bus: face.requestStop(),
+            pararNaAbertura,
+            lambda face, bus: face.quit(),
+            lambda face, bus: bus.publish(Shutdown()),
+        ],
+        ids=["requestStop", "abrindoAJanela", "quit", "Shutdown"],
+    )
+    def testPedidoDeParadaAntesDoLacoVale(
+        self, settings: FaceSettings, bus: EventBus, pedir
+    ) -> None:
+        """O pedido se perdia, e a face não encerrava nunca mais."""
+        face = FaceApp(settings, bus)
+        pedir(face, bus)
+        # Noutra thread para o teste falhar, e não travar, se o pedido se perder.
+        laco = threading.Thread(target=face.run, daemon=True)
+        laco.start()
+        laco.join(5)
+        travou = laco.is_alive()
+        face.requestStop()
+        laco.join(5)
+        assert not travou
+
     def testLoopRodaEEncerraLimpo(self, settings: FaceSettings, bus: EventBus) -> None:
         rodarPor(FaceApp(settings, bus))
 
