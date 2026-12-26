@@ -174,7 +174,7 @@ PAGE = """<!doctype html>
   .medida.bom::before{background:var(--ok)} .medida.alerta::before{background:var(--aviso)}
   .medida .rot { display:block; font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--apagado); font-weight:600; }
   .medida .val { font-size:19px; font-weight:650; font-variant-numeric:tabular-nums; margin-top:2px; }
-  .medida .sub { font-size:11.5px; color:var(--fraco); }
+  .medida .sub { display:block; font-size:11.5px; color:var(--fraco); }
   .medida.alerta .val{color:var(--aviso)} .medida.bom .val{color:var(--ok)}
 
   .controle { display:flex; gap:15px; align-items:center; }
