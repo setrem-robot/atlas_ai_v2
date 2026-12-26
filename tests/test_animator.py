@@ -576,6 +576,29 @@ class TestTrocasSemSalto:
         face.setActivity(None)
         assert abs(face.update(PASSO).left.height - antes.left.height) * 256 < 3
 
+    @pytest.mark.parametrize("quadros", range(6, 90, 7))
+    def testTontaEntraEECortada(self, animator: EyeAnimator, quadros: int) -> None:
+        antes = avancar(animator, 0.5)
+        animator.setMood(Expression.DIZZY)
+        depois = animator.update(PASSO)
+        assert abs(depois.right.offsetX - antes.right.offsetX) * 0.4 < 3
+
+        antes = avancar(animator, quadros * PASSO)
+        olhar = animator.gazeX.value
+        animator.setActivity(Expression.LISTENING)
+        animator.lookAt(olhar, animator.gazeY.value, 0.0)
+        depois = animator.update(PASSO)
+        for a, b in ((antes.left, depois.left), (antes.right, depois.right)):
+            assert abs(b.offsetX - a.offsetX) * 0.4 < 5
+
+    def testFuriaNaoTremeDormindo(self, animator: EyeAnimator) -> None:
+        animator.setMood(Expression.RAGE)
+        avancar(animator, 0.5)
+        animator.sleep()
+        avancar(animator, 1.0)
+        xs = [f.left.offsetX for f in coletar(animator, 0.5)]
+        assert max(xs) - min(xs) < 0.1
+
 
 class TestOuvir:
     def testOuvindoInclinaACabeca(self, animator: EyeAnimator) -> None:

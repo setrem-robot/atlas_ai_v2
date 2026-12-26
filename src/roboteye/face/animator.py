@@ -162,6 +162,9 @@ DIZZY_FREQUENCY = 2.1
 DIZZY_AMPLITUDE = 26.0
 DIZZY_DURATION = 2.6
 
+#: Com que rapidez uma sacudida entra e sai.
+SHAKE_BLEND_RATE = 14.0
+
 # --- furia (o tremor de quem esta "maluco de brabo") -------------------------
 #: Vibracao rapida e curta dos olhos no modo RAGE. Rapida o bastante para ler
 #: como um rosnado contido, pequena o bastante para nao virar a cara inteira.
@@ -415,6 +418,9 @@ class EyeAnimator:
         #: Sacudida media dos dois olhos neste quadro, para a boca ir junto.
         self.shakeX = 0.0
         self.shakeY = 0.0
+        #: A ultima sacudida de cada olho, e quanto dela vale agora.
+        self.shake = (0.0, 0.0, 0.0, 0.0)
+        self.shakeWeight = 0.0
 
         # -- relogios ----------------------------------------------------------
         self.clock = 0.0
@@ -658,7 +664,7 @@ class EyeAnimator:
         left, right = self.applyCuriosity(left, right, gazeX)
 
         # -- sacudidas passageiras -------------------------------------------
-        left, right = self.applyShake(left, right)
+        left, right = self.applyShake(left, right, dt)
 
         return left, right
 
@@ -681,13 +687,19 @@ class EyeAnimator:
             return left.scaled(height=grow), right.scaled(height=shrink)
         return left.scaled(height=shrink), right.scaled(height=grow)
 
-    def applyShake(self, left: EyeShape, right: EyeShape) -> tuple[EyeShape, EyeShape]:
+    def applyShake(self, left: EyeShape, right: EyeShape, dt: float) -> tuple[EyeShape, EyeShape]:
         """Aplica as sacudidas e guarda a media delas, que a boca herda."""
-        leftX, leftY, rightX, rightY = self.shakeOffsets()
+        sacudida = self.shakeOffsets()
+        ativa = any(sacudida)
+        if ativa:
+            self.shake = sacudida
+        # Cortada no meio, a sacudida some de onde parou em vez de voltar num salto.
+        self.shakeWeight = easing.approach(
+            self.shakeWeight, 1.0 if ativa else 0.0, dt, SHAKE_BLEND_RATE
+        )
+        leftX, leftY, rightX, rightY = (valor * self.shakeWeight for valor in self.shake)
         self.shakeX = (leftX + rightX) * 0.5
         self.shakeY = (leftY + rightY) * 0.5
-        if not (leftX or leftY or rightX or rightY):
-            return left, right
         return left.moved(leftX, leftY), right.moved(rightX, rightY)
 
     def shakeOffsets(self) -> tuple[float, float, float, float]:
@@ -696,6 +708,9 @@ class EyeAnimator:
         Riso sacode na vertical; tontura, na horizontal e fora de fase; furia
         treme sem descanso.
         """
+        if self.sleeping:
+            return 0.0, 0.0, 0.0, 0.0
+
         # Falando, so a risada sacode: e ela que esta rindo, e o riso tem de
         # aparecer no corpo junto com o som. As outras ficam para o repouso.
         if self.activityAtual is not None and self.mood is not Expression.LAUGH:
