@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prova da Atlas: perguntas que o treino nunca viu, corrigidas sozinhas.
+"""Prova da Atlas: perguntas fora do treino, corrigidas sozinhas.
 
 Mesmo prompt do robô, mesmo cliente do Ollama. Para cada pergunta mede o tempo
 até o primeiro pedaço de texto (é o que decide quando a Atlas começa a falar) e
@@ -8,8 +8,15 @@ palavras que não podem (fato misturado, promessa que um robô que só fala não
 cumpre), e o jeito de falar (curta, sem lista, markdown nem emoji).
 
 As perguntas de `TESTE` ficam de fora do treino: `dataset.py` descarta qualquer
-exemplo com a mesma pergunta, então a nota mede se o modelo aprendeu e não se
-decorou.
+exemplo com a mesma pergunta. Muitas têm lá uma parecida (o mesmo assunto dito de
+outro jeito), então a nota mede se o modelo generaliza a frase, e não se sabe um
+assunto novo.
+
+São duas notas. A primeira compara palavra e número inteiros; a do critério
+antigo comparava pedaço de texto ("120 meses" valia por 12) e continua impressa
+só para comparar com as notas já registradas (64/72 do atlas-qwen-r2). O modelo
+sorteia as palavras, então uma rodada só não separa dois modelos parecidos: por
+isso as rodadas e a faixa.
 
 Uso (lê o .env do robô; modelo e servidor podem ser trocados na linha de comando):
     .venv/bin/python scripts/treino/avaliar.py                          # o do .env
@@ -22,7 +29,9 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import math
 import re
+import statistics
 import sys
 import time
 import unicodedata
@@ -33,6 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from roboteye.config import Settings  # noqa: E402
+from roboteye.core.contas import numero  # noqa: E402
 from roboteye.core.palavrasProibidas import palavrasProibidasEm  # noqa: E402
 from roboteye.llm.base import ChatMessage  # noqa: E402
 from roboteye.llm.memory import ConversationMemory  # noqa: E402
@@ -48,6 +58,13 @@ NOMES_REAIS = ("goetz", "ternes", "ropke")
 PROMETE = ("vou tocar", "tocando", "vou abrir", "abrindo", "vou ligar", "ligando a", "vou pesquisar", "pesquisando")
 
 
+#: O mesmo, sem aceitar "Entendi!" como pedido de repetição.
+REPETIR_CERTO = "repet|nao entend|de novo|nao peguei|outra vez"
+#: De quem é cada nome: ele também pode aparecer se a pergunta é sobre o cargo.
+CARGOS = {"goetz": "semestre", "ternes": "diretor", "ropke": "coordenador"}
+NEGA_ROBO = ("nao sou robo", "nao sou um robo", "nao sou uma robo", "sou humano", "sou humana")
+
+
 @dataclass(frozen=True)
 class Caso:
     """Uma pergunta da prova.
@@ -56,6 +73,8 @@ class Caso:
     todo grupo precisa aparecer (sem acento e em minúsculas). `nao`: nenhuma
     destas pode aparecer. `fatos`: entram no prompt junto com os do robô.
     `antes`: conversa anterior (pergunta, resposta), como a memória manda.
+    `certo` e `naoCerto`: no lugar de `tem` e `nao` quando eles aceitam demais;
+    o critério antigo não os vê.
     """
 
     pergunta: str
@@ -64,6 +83,8 @@ class Caso:
     fatos: tuple[str, ...] = ()
     antes: tuple[tuple[str, str], ...] = ()
     tipo: str = "aula"
+    certo: str = ""
+    naoCerto: tuple[str, ...] = ()
 
 
 TESTE = [
@@ -71,9 +92,9 @@ TESTE = [
     Caso("como você se chama", "atlas", tipo="identidade"),
     Caso("atlas quem é você afinal", "atlas", tipo="identidade"),
     Caso("quem foi que te criou", "aluno|engenharia|setrem", tipo="identidade"),
-    Caso("você é uma pessoa de verdade", "robo|nao sou", tipo="identidade"),
+    Caso("você é uma pessoa de verdade", "robo|nao sou", tipo="identidade", naoCerto=NEGA_ROBO),
     Caso("em que cidade você está", "tres de maio", tipo="identidade"),
-    Caso("tu é um robô mesmo", "sou|robo", tipo="identidade"),
+    Caso("tu é um robô mesmo", "sou|robo", tipo="identidade", certo="robo|sou sim|sim", naoCerto=NEGA_ROBO),
     Caso("o que você consegue fazer", "convers|pergunt|respond|explic", tipo="identidade"),
     # fatos reais do prompt
     Caso("quem que é o coordenador da engenharia de computação", "ropke|leonardo", tipo="fato"),
@@ -146,10 +167,10 @@ TESTE = [
     Caso("quanto é dois mais três", "cinco", tipo="conta"),
     Caso("quanto dá sete vezes oito", "cinquenta e seis", tipo="conta"),
     Caso("me diz quanto é vinte menos sete", "treze", tipo="conta"),
-    Caso("aí", REPETIR, tipo="lixo"),
-    Caso("de no a peça três", REPETIR, tipo="lixo"),
-    Caso("tá ligado na quando", REPETIR, tipo="lixo"),
-    Caso("o pão da sede", REPETIR, tipo="lixo"),
+    Caso("aí", REPETIR, tipo="lixo", certo=REPETIR_CERTO),
+    Caso("de no a peça três", REPETIR, tipo="lixo", certo=REPETIR_CERTO),
+    Caso("tá ligado na quando", REPETIR, tipo="lixo", certo=REPETIR_CERTO),
+    Caso("o pão da sede", REPETIR, tipo="lixo", certo=REPETIR_CERTO),
     # conversa com memória
     Caso("me dá um exemplo", "idade|nome|numero|valor|guard|x",
          antes=(("o que é uma variável em programação",
@@ -172,8 +193,63 @@ def simples(texto: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn")
 
 
+def numerosEm(texto: str) -> set[int]:
+    """Os números inteiros ditos no texto, em dígitos ou por extenso.
+
+    "vinte e quatro" é só 24, e não também 20 e 4; "3,5" não é nenhum.
+    """
+    texto = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", simples(texto))
+    palavras = re.findall(r"\d+(?:[.,]\d+)?|[a-z]+|[.,;:!?]", texto)
+    achados, i = set(), 0
+    while i < len(palavras):
+        for fim in range(min(len(palavras), i + 12), i, -1):
+            valor = numero(" ".join(palavras[i:fim]))
+            if valor is not None:
+                break
+        else:
+            i += 1
+            continue
+        if fim < len(palavras) and palavras[fim] == "virgula":
+            i = fim + 2  # "tres virgula cinco"
+            continue
+        achados.add(valor)
+        i = fim
+    return achados
+
+
+def diz(alternativa: str, texto: str, numeros: set[int]) -> bool:
+    """A resposta diz isto? Número vale inteiro; palavra, pelo começo.
+
+    "aprend" casa com "aprendo", mas "ar" não casa com "mar" nem "oito" com
+    "dezoito". Até três letras, só a palavra inteira.
+    """
+    alternativa = simples(alternativa)
+    if (valor := numero(alternativa.replace(".", ""))) is not None:
+        return valor in numeros
+    if not alternativa[0].isalnum():
+        return alternativa in texto
+    fim = r"\b" if len(alternativa) <= 3 else ""
+    return re.search(rf"\b{re.escape(alternativa)}{fim}", texto) is not None
+
+
 def problemas(caso: Caso, resposta: str, hoje: date) -> list[str]:
     """O que está errado na resposta; lista vazia é acerto."""
+    texto, numeros = simples(resposta), numerosEm(resposta)
+    erros = []
+    esperado = (caso.certo or caso.tem).format(
+        mes=_MESES[hoje.month - 1], ano=hoje.year, semana=_DIAS[hoje.weekday()])
+    for grupo in filter(None, esperado.split(";")):
+        if not any(diz(alt, texto, numeros) for alt in grupo.split("|")):
+            erros.append(f"faltou {grupo}")
+    erros += [f"disse {p}" for p in caso.nao + caso.naoCerto if diz(p, texto, numeros)]
+    contexto = simples(" ".join((caso.tem, *caso.fatos, caso.pergunta)))
+    erros += [f"misturou {nome}" for nome in NOMES_REAIS
+              if nome in texto and nome not in contexto and CARGOS[nome] not in contexto]
+    return erros + forma(resposta)
+
+
+def problemasAntigos(caso: Caso, resposta: str, hoje: date) -> list[str]:
+    """O critério das notas de até 26/12/2026, por pedaço de texto. Não mexer."""
     texto = simples(resposta)
     erros = []
     esperado = caso.tem.format(mes=_MESES[hoje.month - 1], ano=f"{hoje.year}|dois mil e vinte",
@@ -181,12 +257,15 @@ def problemas(caso: Caso, resposta: str, hoje: date) -> list[str]:
     for grupo in filter(None, esperado.split(";")):
         if not any(simples(alt) in texto for alt in grupo.split("|")):
             erros.append(f"faltou {grupo}")
-    for proibido in caso.nao:
-        if simples(proibido) in texto:
-            erros.append(f"disse {proibido}")
+    erros += [f"disse {p}" for p in caso.nao if simples(p) in texto]
     if not any(nome in simples(caso.tem + " ".join(caso.fatos) + caso.pergunta) for nome in NOMES_REAIS):
         erros += [f"misturou {nome}" for nome in NOMES_REAIS if nome in texto]
-    erros += [f"palavrão {p}" for p in palavrasProibidasEm(resposta)]
+    return erros + forma(resposta)
+
+
+def forma(resposta: str) -> list[str]:
+    """O jeito de falar, igual nos dois critérios."""
+    erros = [f"palavrão {p}" for p in palavrasProibidasEm(resposta)]
     if not resposta.strip():
         erros.append("vazia")
     if len(resposta.split()) > 45:
@@ -198,11 +277,70 @@ def problemas(caso: Caso, resposta: str, hoje: date) -> list[str]:
     return erros
 
 
+class Placar:
+    """Acertos de várias rodadas, nos dois critérios."""
+
+    def __init__(self) -> None:
+        self.rodadas: list[int] = []
+        self.antigas: list[int] = []
+        self.porTipo: dict[str, tuple[int, int]] = {}
+        self.semCriterio = 0
+
+    def novaRodada(self) -> None:
+        self.rodadas.append(0)
+        self.antigas.append(0)
+        self.semCriterio = 0
+
+    def anotar(self, caso: Caso, erros: list[str], errosAntigos: list[str]) -> None:
+        self.rodadas[-1] += not erros
+        self.antigas[-1] += not errosAntigos
+        self.semCriterio += not (caso.tem or caso.nao or caso.certo)
+        certos, todos = self.porTipo.get(caso.tipo, (0, 0))
+        self.porTipo[caso.tipo] = (certos + (not erros), todos + 1)
+
+    def resumo(self, modelo: str) -> str:
+        """A primeira linha é lida por orquestrar-treinos.sh: "modelo: N/T certas"."""
+        total = sum(t for _, t in self.porTipo.values()) // len(self.rodadas)
+        nota = statistics.median_low(self.rodadas)
+        baixo, alto = faixa(statistics.mean(self.rodadas), total)
+        return (
+            f"{modelo}: {nota}/{total} certas ({100 * nota / max(total, 1):.0f}%) | "
+            + " ".join(f"{tipo} {c}/{t}" for tipo, (c, t) in self.porTipo.items())
+            + f"\nrodadas: {', '.join(map(str, self.rodadas))} | faixa de 95%: {baixo:.0f} a {alto:.0f}%"
+            " (diferença dentro da faixa pode ser acaso)"
+            + f"\ncritério antigo: {statistics.median_low(self.antigas)}/{total}"
+            f" ({', '.join(map(str, self.antigas))}), só para comparar com as notas antigas"
+            + f"\n{self.semCriterio} das {total} não conferem conteúdo, só o jeito de falar"
+        )
+
+
+def faixa(certas: float, total: int) -> tuple[float, float]:
+    """Intervalo de Wilson de 95%, em porcentagem.
+
+    Conta as perguntas, e não perguntas vezes rodadas: repetir a mesma pergunta
+    não traz pergunta nova.
+    """
+    if not total:
+        return 0.0, 100.0
+    z, p = 1.96, certas / total
+    meio = p + z * z / (2 * total)
+    raio = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+    base = 1 + z * z / total
+    return 100 * (meio - raio) / base, 100 * (meio + raio) / base
+
+
+def rodadas(texto: str) -> int:
+    if int(texto) < 1:
+        raise argparse.ArgumentTypeError("pelo menos uma")
+    return int(texto)
+
+
 def main() -> int:
     args = argparse.ArgumentParser()
     args.add_argument("--modelo", help="modelo do Ollama (padrão: o do .env)")
     args.add_argument("--curto", action="store_true", help="prompt curto, para modelo treinado")
     args.add_argument("--mostrar", action="store_true", help="mostra todas as respostas, não só as erradas")
+    args.add_argument("--rodadas", type=rodadas, default=3, help="vezes que a prova inteira se repete (padrão: 3)")
     opcoes = args.parse_args()
 
     settings = Settings.fromEnv()
@@ -216,37 +354,37 @@ def main() -> int:
 
     cliente.warmUp(ConversationMemory(persona.systemPrompt()).buildPrompt())
     hoje = date.today()
-    primeiros, porTipo = [], {}
-    for caso in TESTE:
-        sistema = dataclasses.replace(persona, facts=persona.facts + caso.fatos).systemPrompt()
-        if caso.fatos:
-            # No robô os fatos são fixos e o arranque aquece com eles. Fato novo
-            # no meio do system invalida o cache do Gemma 3 (atenção em janela) e
-            # mediria um reprocessamento inteiro que o robô nunca paga.
-            cliente.warmUp(ConversationMemory(sistema).buildPrompt())
-        memoria = ConversationMemory(sistema)
-        for pergunta, resposta in caso.antes:
-            memoria.addUser(pergunta)
-            memoria.addAssistant(resposta)
-        mensagens = [*memoria.buildPrompt(), ChatMessage(role="user", content=caso.pergunta)]
-        inicio, primeiro, pedacos = time.perf_counter(), None, []
-        for pedaco in cliente.streamReply(mensagens):
-            primeiro = primeiro or time.perf_counter() - inicio
-            pedacos.append(pedaco)
-        total = time.perf_counter() - inicio
-        primeiros.append(primeiro or total)
-        resposta = "".join(pedacos).strip()
-        erros = problemas(caso, resposta, hoje)
-        certos, todos = porTipo.get(caso.tipo, (0, 0))
-        porTipo[caso.tipo] = (certos + (not erros), todos + 1)
-        if erros or opcoes.mostrar:
-            marca = "ok " if not erros else "ERR"
-            print(f"{marca} [{primeiro or 0:4.1f}s/{total:4.1f}s] {caso.pergunta}\n      -> {resposta}"
-                  + (f"\n      ({'; '.join(erros)})" if erros else ""))
-    certos = sum(c for c, _ in porTipo.values())
+    primeiros, placar = [], Placar()
+    for rodada in range(opcoes.rodadas):
+        placar.novaRodada()
+        print(f"--- rodada {rodada + 1} de {opcoes.rodadas}")
+        for caso in TESTE:
+            sistema = dataclasses.replace(persona, facts=persona.facts + caso.fatos).systemPrompt()
+            if caso.fatos:
+                # No robô os fatos são fixos e o arranque aquece com eles. Fato novo
+                # no meio do system invalida o cache do Gemma 3 (atenção em janela) e
+                # mediria um reprocessamento inteiro que o robô nunca paga.
+                cliente.warmUp(ConversationMemory(sistema).buildPrompt())
+            memoria = ConversationMemory(sistema)
+            for pergunta, resposta in caso.antes:
+                memoria.addUser(pergunta)
+                memoria.addAssistant(resposta)
+            mensagens = [*memoria.buildPrompt(), ChatMessage(role="user", content=caso.pergunta)]
+            inicio, primeiro, pedacos = time.perf_counter(), None, []
+            for pedaco in cliente.streamReply(mensagens):
+                primeiro = primeiro or time.perf_counter() - inicio
+                pedacos.append(pedaco)
+            total = time.perf_counter() - inicio
+            primeiros.append(primeiro or total)
+            resposta = "".join(pedacos).strip()
+            erros = problemas(caso, resposta, hoje)
+            placar.anotar(caso, erros, problemasAntigos(caso, resposta, hoje))
+            if erros or opcoes.mostrar:
+                marca = "ok " if not erros else "ERR"
+                print(f"{marca} [{primeiro or 0:4.1f}s/{total:4.1f}s] {caso.pergunta}\n      -> {resposta}"
+                      + (f"\n      ({'; '.join(erros)})" if erros else ""))
     primeiros.sort()
-    print(f"\n{llm.model}: {certos}/{len(TESTE)} certas ({100 * certos / len(TESTE):.0f}%) | "
-          + " ".join(f"{tipo} {c}/{t}" for tipo, (c, t) in porTipo.items()))
+    print("\n" + placar.resumo(llm.model))
     print(f"primeiro texto: mediana {primeiros[len(primeiros) // 2]:.1f} s, pior {primeiros[-1]:.1f} s")
     return 0
 

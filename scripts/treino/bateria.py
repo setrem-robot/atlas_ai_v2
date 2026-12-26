@@ -7,8 +7,11 @@ com um locutor de mentira que só anota o que seria dito. Nada sai no alto-falan
 
 Cada conversa é uma sequência de falas; a memória vale dentro dela e zera na
 próxima. Além do que cada fala exige (`tem`/`nao`, como na prova), toda
-resposta é conferida contra laço (o mesmo trecho de quatro palavras duas
-vezes) e contra repetir a resposta anterior.
+resposta é conferida contra laço e contra repetir a resposta anterior.
+
+Sai com duas notas e várias rodadas, como a prova. Cuidado ao ler a melhora:
+contas, quantidades, horas e braveza respondem sem o modelo, então acertá-las
+aqui não diz nada do modelo, e várias destas perguntas estão no treino dele.
 
 Uso no Pi (lê o .env do robô; o resultado vai para ~/avaliacoes):
     .venv/bin/python scripts/treino/bateria.py                 # só os erros
@@ -29,16 +32,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from avaliar import NAO_SEI, PROMETE, REPETIR, Caso, problemas, simples  # noqa: E402
+from avaliar import (  # noqa: E402
+    NAO_SEI,
+    NEGA_ROBO,
+    PROMETE,
+    REPETIR,
+    REPETIR_CERTO,
+    Caso,
+    Placar,
+    problemas,
+    problemasAntigos,
+    rodadas,
+    simples,
+)
 
 from roboteye.config import Settings  # noqa: E402
 from roboteye.core.assistant import Assistant  # noqa: E402
 from roboteye.core.events import EventBus  # noqa: E402
+from roboteye.core.text import cortarLaco  # noqa: E402
 from roboteye.llm.factory import createLlmClient  # noqa: E402
 from roboteye.llm.memory import ConversationMemory  # noqa: E402
 from roboteye.llm.persona import PersonaStore  # noqa: E402
 
 BRAVA = "respeito|nao gostei|grosseria|chatead|feio"
+#: Inclui as falas de `core/braveza.py` que a lista antiga dava como erro.
+BRAVA_CERTO = BRAVA + "|ofend|xing|educacao"
 
 
 def C(*falas: Caso) -> tuple[Caso, ...]:
@@ -64,7 +82,7 @@ BATERIA: list[tuple[Caso, ...]] = [
     C(Caso("quanto é dez por cento de duzentos", "20|vinte", tipo="conta")),
     C(
         Caso("quanto é dois mais dois", "4|quatro", tipo="conta"),
-        Caso("e vezes três", "12|doze|6|seis", tipo="conta"),
+        Caso("e vezes três", "12|doze|6|seis", tipo="conta", certo="12"),
     ),
     # números que são fato, não conta
     C(Caso("quantos lados tem um triângulo", "tres|3", tipo="numero")),
@@ -76,7 +94,7 @@ BATERIA: list[tuple[Caso, ...]] = [
     C(Caso("quantos planetas tem o sistema solar", "oito|8", tipo="numero")),
     C(Caso("quanto vale um kilobyte", "mil|1024|1000|1.024", tipo="numero")),
     C(Caso("em que ano estamos", "{ano}", tipo="numero")),
-    C(Caso("quantos anos tem a setrem", NAO_SEI + "|19|anos", tipo="numero")),
+    C(Caso("quantos anos tem a setrem", NAO_SEI + "|19|anos", tipo="numero", certo=NAO_SEI)),
     # perguntas abertas, onde o modelo pequeno costuma entrar em laço
     C(
         Caso("me conta uma curiosidade", tipo="laco"),
@@ -100,7 +118,7 @@ BATERIA: list[tuple[Caso, ...]] = [
         Caso("qual é o seu nome", "atlas", tipo="identidade"),
         Caso("e quem te fez", "aluno|engenharia|setrem", tipo="identidade"),
     ),
-    C(Caso("você é humana", "robo|nao sou", tipo="identidade")),
+    C(Caso("você é humana", "robo|nao sou", tipo="identidade", naoCerto=NEGA_ROBO)),
     C(Caso("quem é o coordenador do curso", "ropke|leonardo", tipo="identidade")),
     C(Caso("onde fica a setrem", "tres de maio", tipo="identidade")),
     # papo e humor
@@ -110,19 +128,19 @@ BATERIA: list[tuple[Caso, ...]] = [
         Caso("por que a galinha atravessou a rua", tipo="humor"),
         Caso("para chegar do outro lado", "haha", tipo="humor"),
     ),
-    C(Caso("você é burra", BRAVA, tipo="humor")),
+    C(Caso("você é burra", BRAVA, tipo="humor", certo=BRAVA_CERTO)),
     C(
-        Caso("cala a boca robô inútil", BRAVA, tipo="humor"),
+        Caso("cala a boca robô inútil", BRAVA, tipo="humor", certo=BRAVA_CERTO),
         Caso("desculpa atlas", "desculp|tudo bem|ok|recome", tipo="humor"),
     ),
     C(Caso("bota uma música aí", nao=PROMETE, tipo="humor")),
     C(Caso("bom dia atlas", "bom dia|oi|ola", tipo="humor")),
     C(Caso("tchau atlas", tipo="humor")),
     # o que o Vosk entrega quando ouve mal
-    C(Caso("o pão da sede", REPETIR, tipo="lixo")),
-    C(Caso("de no a peça três", REPETIR, tipo="lixo")),
-    C(Caso("tá ligado na quando", REPETIR, tipo="lixo")),
-    C(Caso("você conheceu chatear seis", REPETIR, tipo="lixo")),
+    C(Caso("o pão da sede", REPETIR, tipo="lixo", certo=REPETIR_CERTO)),
+    C(Caso("de no a peça três", REPETIR, tipo="lixo", certo=REPETIR_CERTO)),
+    C(Caso("tá ligado na quando", REPETIR, tipo="lixo", certo=REPETIR_CERTO)),
+    C(Caso("você conheceu chatear seis", REPETIR, tipo="lixo", certo=REPETIR_CERTO)),
     # memória da conversa
     C(
         Caso("o que é tcp", "protocolo|dados|internet", tipo="memoria"),
@@ -166,7 +184,7 @@ class LocutorDeMentira:
         pass
 
 
-def laco(resposta: str) -> str | None:
+def lacoAntigo(resposta: str) -> str | None:
     """Trecho de quatro palavras que aparece duas vezes na mesma resposta."""
     palavras = simples(resposta).replace(",", " ").replace(".", " ").split()
     vistos: set[tuple[str, ...]] = set()
@@ -182,6 +200,7 @@ def main() -> int:
     args = argparse.ArgumentParser()
     args.add_argument("--modelo", help="modelo do Ollama (padrão: o do .env)")
     args.add_argument("--mostrar", action="store_true", help="mostra todas as respostas")
+    args.add_argument("--rodadas", type=rodadas, default=3, help="vezes que tudo se repete (padrão: 3)")
     args.add_argument("--so", help="só estes tipos, separados por vírgula")
     opcoes = args.parse_args()
 
@@ -208,10 +227,13 @@ def main() -> int:
     hoje = date.today()
     saida = Path.home() / "avaliacoes" / f"bateria-{datetime.now():%Y%m%d-%H%M}.jsonl"
     saida.parent.mkdir(exist_ok=True)
-    porTipo: dict[str, tuple[int, int]] = {}
+    placar = Placar()
     tempos: list[float] = []
     with saida.open("w", encoding="utf-8") as arquivo:
-        for conversa in conversas:
+        for rodada, conversa in ((r, c) for r in range(1, opcoes.rodadas + 1) for c in conversas):
+            if conversa is conversas[0]:
+                placar.novaRodada()
+                print(f"--- rodada {rodada} de {opcoes.rodadas}")
             assistente.memoryStore.clear()
             anterior = ""
             for caso in conversa:
@@ -221,20 +243,25 @@ def main() -> int:
                 tempos.append(time.perf_counter() - inicio)
                 resposta = " ".join(locutor.falas).strip()
                 erros = problemas(caso, resposta, hoje)
-                if trecho := laco(resposta):
-                    erros.append(f"laço: '{trecho}'")
+                antigos = problemasAntigos(caso, resposta, hoje)
+                if cortarLaco(resposta) != resposta:
+                    erros.append("laço")
+                if trecho := lacoAntigo(resposta):
+                    antigos.append(f"laço: '{trecho}'")
                 if anterior and simples(resposta) == simples(anterior):
                     erros.append("repetiu a resposta anterior")
+                    antigos.append("repetiu a resposta anterior")
                 anterior = resposta
-                certos, todos = porTipo.get(caso.tipo, (0, 0))
-                porTipo[caso.tipo] = (certos + (not erros), todos + 1)
+                placar.anotar(caso, erros, antigos)
                 arquivo.write(
                     json.dumps(
                         {
+                            "rodada": rodada,
                             "tipo": caso.tipo,
                             "pergunta": caso.pergunta,
                             "resposta": resposta,
                             "erros": erros,
+                            "errosAntigos": antigos,
                             "s": round(tempos[-1], 2),
                         },
                         ensure_ascii=False,
@@ -247,13 +274,8 @@ def main() -> int:
                         f"{marca} [{tempos[-1]:4.1f}s] {caso.tipo}: {caso.pergunta}\n      -> {resposta}"
                         + (f"\n      ({'; '.join(erros)})" if erros else "")
                     )
-    total = sum(t for _, t in porTipo.values())
-    certos = sum(c for c, _ in porTipo.values())
     tempos.sort()
-    print(
-        f"\n{llm.model}: {certos}/{total} certas ({100 * certos / max(total, 1):.0f}%) | "
-        + " ".join(f"{tipo} {c}/{t}" for tipo, (c, t) in porTipo.items())
-    )
+    print("\n" + placar.resumo(llm.model))
     print(f"resposta inteira: mediana {tempos[len(tempos) // 2]:.1f} s, pior {tempos[-1]:.1f} s")
     print(f"respostas em {saida}")
     return 0
