@@ -31,7 +31,7 @@ _MUITO_BRAVA = (
 )
 _PERDOA = (
     "Tudo bem, desculpas aceitas. Vamos recomeçar?",
-    "Sem problema, passou. Em que posso ajudar?",
+    "Sem problema, desculpas aceitas. Em que posso ajudar?",
     "Ok, passou. Agora me pergunta algo legal!",
 )
 _DESCULPA = re.compile(r"\b(desculp\w*|perdao|foi mal|sinto muito)\b")
