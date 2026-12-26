@@ -57,6 +57,7 @@ def test_erro_que_o_criterio_antigo_aceitava(pergunta: str, resposta: str) -> No
         ("você é uma pessoa de verdade", "Não sou uma pessoa, sou um robô."),
         ("o eduardo goetz é o diretor", "Não, o diretor é o Antonio Ternes."),
         ("como uma rede neural aprende", "Ela aprende ajustando os pesos com exemplos."),
+        ("o que é um número binário", "Um número binário usa só zeros e uns."),
         ("me conta uma piada", "Por que o livro ficou triste? Tinha muitos problemas! Hahaha!"),
         ("o pão da sede", "Não entendi. Pode repetir?"),
     ],

@@ -225,7 +225,8 @@ def diz(alternativa: str, texto: str, numeros: set[int]) -> bool:
     """
     alternativa = simples(alternativa)
     if (valor := numero(alternativa.replace(".", ""))) is not None:
-        return valor in numeros
+        plural = "uns" if alternativa == "um" else alternativa + "s"  # "só zeros e uns"
+        return valor in numeros or re.search(rf"\b{re.escape(plural)}\b", texto) is not None
     if not alternativa[0].isalnum():
         return alternativa in texto
     fim = r"\b" if len(alternativa) <= 3 else ""
