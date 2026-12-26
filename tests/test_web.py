@@ -13,7 +13,7 @@ import pytest
 from roboteye.config import ConfigError
 from roboteye.web import ConfigServer, WebConfig, envfile, generatePin
 from roboteye.web.conversa import ConversaWeb
-from roboteye.web.server import validate
+from roboteye.web.server import MAX_ATTEMPTS, Gatekeeper, validate
 
 EXEMPLO = """\
 # Comentario que explica a chave
@@ -256,6 +256,15 @@ class TestServidor:
     def testRotaDesconhecida(self, servidor: str) -> None:
         status, _ = self.pedir(servidor, "/api/nao-existe", {})
         assert status == 404
+
+
+def testAbaComPinVelhoNaoTrancaOsOutros() -> None:
+    """Depois de o PIN mudar, uma aba esquecida erra a cada poucos segundos."""
+    porta = Gatekeeper("123456")
+    for _ in range(MAX_ATTEMPTS):
+        assert not porta.allows("000000", "10.0.0.5")
+    assert not porta.allows("123456", "10.0.0.5"), "quem errou demais espera"
+    assert porta.allows("123456", "10.0.0.9"), "outro celular não tem nada com isso"
 
 
 def testPinTemSeisDigitos() -> None:

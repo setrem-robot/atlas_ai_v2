@@ -79,6 +79,8 @@ EDITABLE = (
 )
 
 
+#: Quantos enderecos com erro lembrar; passou disso, esquece todos.
+MAX_ENDERECOS = 256
 #: Teto de um pedido. A configuracao inteira tem uns 2 KB.
 CORPO_MAXIMO = 64 * 1024
 #: Segundos sem receber nada antes de desistir de um cliente.
@@ -109,12 +111,15 @@ class Gatekeeper:
     def __init__(self, pin: str) -> None:
         self.pin = pin
         self.lock = threading.Lock()
-        self.failures = 0
-        self.blockedUntil = 0.0
+        #: Erros e fim do bloqueio de cada endereco. Um contador so trancava todo
+        #: mundo quando uma aba esquecida seguia consultando com o PIN antigo.
+        self.erros: dict[str, tuple[int, float]] = {}
 
-    def allows(self, offered: str | None) -> bool:
+    def allows(self, offered: str | None, origem: str = "") -> bool:
         with self.lock:
-            if time.monotonic() < self.blockedUntil:
+            agora = time.monotonic()
+            falhas, bloqueadoAte = self.erros.get(origem, (0, 0.0))
+            if agora < bloqueadoAte:
                 return False
             # Comparacao em tempo constante: um PIN curto comparado com `==`
             # vaza, pelo tempo de resposta, quantos digitos ja estao certos.
@@ -124,16 +129,18 @@ class Gatekeeper:
             # do `try` de quem chama — a requisicao morre sem resposta e o
             # cliente fica esperando. Um PIN nao-ASCII simplesmente nao confere.
             if offered and offered.isascii() and secrets.compare_digest(offered, self.pin):
-                self.failures = 0
+                self.erros.pop(origem, None)
                 return True
 
-            self.failures += 1
-            if self.failures >= MAX_ATTEMPTS:
-                self.failures = 0
-                self.blockedUntil = time.monotonic() + LOCKOUT_SECONDS
+            falhas += 1
+            if falhas >= MAX_ATTEMPTS:
+                falhas, bloqueadoAte = 0, agora + LOCKOUT_SECONDS
                 logger.warning(
                     "PIN errado %d vezes; pausando por %ds", MAX_ATTEMPTS, LOCKOUT_SECONDS
                 )
+            if len(self.erros) >= MAX_ENDERECOS:
+                self.erros.clear()
+            self.erros[origem] = (falhas, bloqueadoAte)
             return False
 
 
@@ -237,7 +244,7 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
 
         # -- apoio -------------------------------------------------------
         def guarded(self, action, corpo: dict[str, Any]) -> None:
-            if not gate.allows(self.headers.get("X-Pin")):
+            if not gate.allows(self.headers.get("X-Pin"), self.client_address[0]):
                 self.json(401, {"erro": "PIN invalido ou tentativas demais"})
                 return
             try:
