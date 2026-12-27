@@ -330,7 +330,7 @@ class Assistant:
         self.spoken = []
         logger.info("usuario: %s", truncate(message))
         agora = time.monotonic()
-        if self.ultimoTurno is not None and agora - self.ultimoTurno > self.esquecerAposS:
+        if self.ultimoTurno is not None and agora - self.ultimoTurno >= self.esquecerAposS:
             if len(self.memoryStore):
                 logger.info(
                     "conversa parada ha %.0f s; comecando do zero", agora - self.ultimoTurno

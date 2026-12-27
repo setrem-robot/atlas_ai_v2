@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from roboteye.core.assistant import FALHOU
 from roboteye.core.events import (
@@ -31,6 +34,19 @@ class BrokenLLM:
         return False
 
     def close(self) -> None: ...
+
+
+@pytest.fixture
+def relogio(monkeypatch):
+    """Relógio do assistente, que só anda quando o teste manda.
+
+    No Windows, até o Python 3.12, o de verdade anda em degraus de 15 ms: um
+    `sleep` curto entre duas perguntas pode não mudar a hora.
+    """
+    falso = SimpleNamespace(agora=1000.0)
+    falso.monotonic = lambda: falso.agora
+    monkeypatch.setattr("roboteye.core.assistant.time", falso)
+    return falso
 
 
 class TestAssistant:
@@ -94,25 +110,37 @@ class TestAssistant:
         assert ultima.content == "Uma resposta suficientemente longa para o teste."
         assert not assistant.isBusy
 
-    def testConversaParadaRecomecaDoZero(self, makeAssistant, makeLlm, recorder) -> None:
+    def testConversaParadaRecomecaDoZero(self, makeAssistant, makeLlm, recorder, relogio) -> None:
         llm = makeLlm("Uma resposta suficientemente longa para o teste.")
         assistant, _ = makeAssistant(llm, esquecerAposS=0.0)
 
         assistant.submit("primeira")
         assert recorder.waitFor(SpeechFinished, timeout=10)
         recorder.events.clear()
-        time.sleep(0.01)
         assistant.submit("segunda")
         assert recorder.waitFor(SpeechFinished, timeout=10)
 
         conteudos = [m.content for m in llm.prompts[-1][1:]]
         assert conteudos == ["segunda"]
 
-    def testQuemChegaDepoisNaoPagaPelosXingamentosDoAnterior(self, makeAssistant, makeLlm) -> None:
+    def testQuemChegaDepoisNaoPagaPelosXingamentosDoAnterior(
+        self, makeAssistant, makeLlm, relogio
+    ) -> None:
         assistant, _ = makeAssistant(makeLlm(), language="pt", esquecerAposS=0.0)
         for _ in range(4):
             assistant.handleTurn("sua idiota")
-            time.sleep(0.002)
+        assert assistant.braveza.seguidos == 1
+
+    def testAConversaSoRecomecaQuandoOPrazoSeCompleta(
+        self, makeAssistant, makeLlm, relogio
+    ) -> None:
+        assistant, _ = makeAssistant(makeLlm(), language="pt", esquecerAposS=120.0)
+        assistant.handleTurn("sua idiota")
+        relogio.agora += 119.0
+        assistant.handleTurn("sua idiota")
+        assert assistant.braveza.seguidos == 2
+        relogio.agora += 120.0
+        assistant.handleTurn("sua idiota")
         assert assistant.braveza.seguidos == 1
 
     def testHoraEQuantidadeNaoPassamPeloModelo(self, makeAssistant, makeLlm) -> None:
