@@ -277,6 +277,21 @@ class TestAFraseInteiraNaoPrendeOLocutor:
             assert all(len(p) % (2 * canais) == 0 for p in partes)
 
 
+def testInterromperNaoLevaOSinalJunto(makeSpeaker, engine, sink) -> None:
+    """Quem pergunta interrompe a fala: o "peguei sua pergunta" saía cortado sempre."""
+    speaker = makeSpeaker(start=False)
+    speaker.sinalizar((bloco(7),))
+    speaker.interrupt()
+    speaker.start()
+    assert speaker.waitUntilIdle(5)
+    assert bytes(sink.written) == bloco(7).audio
+
+    speaker.say("esta sim é cortada")
+    speaker.interrupt()
+    assert speaker.waitUntilIdle(5)
+    assert sink.stops == 1
+
+
 class TestOSilencioSoValeQuandoAcabou:
     """Quem anuncia silencio precisa olhar os TRES lugares onde uma fala espera.
 

@@ -237,6 +237,8 @@ class Speaker:
         #: deles e a ordem da resposta.
         self.held: deque[Utterance | None] = deque()
         self.state = State()
+        #: Se, desde o ultimo silencio, so entrou sinal, e nenhuma fala.
+        self.soSinal = False
         #: Fins de turno pedidos e ainda nao anunciados. E o anuncio que reabre
         #: o microfone, entao nenhum pode se perder numa interrupcao.
         self.finsPendentes = 0
@@ -323,6 +325,7 @@ class Speaker:
         with self.state.lock:
             generation = self.state.generation
         self.idle.clear()
+        self.soSinal = False
         self.queue.put(Utterance(cleaned, generation))
 
     def sinalizar(self, chunks: tuple[SpeechChunk, ...]) -> None:
@@ -335,6 +338,8 @@ class Speaker:
         """
         with self.state.lock:
             generation = self.state.generation
+        if self.idle.is_set():
+            self.soSinal = True
         self.idle.clear()
         self.queue.put(Utterance("", generation, sinal=chunks))
 
@@ -376,6 +381,11 @@ class Speaker:
         assistente, como sempre.
         """
         with self.anuncio:
+            if self.soSinal and not self.finsPendentes:
+                # Nada a cortar: quem pergunta interrompe a fala, e o
+                # corte levava junto o "peguei sua pergunta", que nunca tocava.
+                self.esperaAte = None
+                return
             self.cortar()
             if self.finsPendentes:
                 self.finsPendentes = 0
@@ -795,6 +805,7 @@ class Speaker:
             self.esperaAte = None
             # Ha som saindo: quem quer reabrir o microfone precisa saber.
             self.idle.clear()
+            self.soSinal = False
             with self.state.lock:
                 geracao = self.state.generation
         try:
