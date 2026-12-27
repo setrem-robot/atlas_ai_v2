@@ -353,7 +353,7 @@ def voskComRelogio(monkeypatch, aoEsperar) -> tuple[VoskEars, list[float]]:
     """Um ouvido cujo relógio não corre: cada espera só é anotada."""
     vosk = types.ModuleType("vosk")
     vosk.KaldiRecognizer = lambda modelo, taxa: types.SimpleNamespace(  # type: ignore[attr-defined]
-        AcceptWaveform=lambda bloco: False
+        AcceptWaveform=lambda bloco: False, PartialResult=lambda: '{"partial": ""}'
     )
     monkeypatch.setitem(sys.modules, "vosk", vosk)
     monkeypatch.setattr(voskMod, "SEM_AUDIO_S", 0.0)
@@ -608,7 +608,7 @@ class Robo:
         if motor == "vosk":
             vosk = types.ModuleType("vosk")
             vosk.KaldiRecognizer = lambda modelo, taxa: types.SimpleNamespace(  # type: ignore[attr-defined]
-                AcceptWaveform=lambda bloco: False
+                AcceptWaveform=lambda bloco: False, PartialResult=lambda: '{"partial": ""}'
             )
             monkeypatch.setitem(sys.modules, "vosk", vosk)
             self.ouvido = VoskEars(Path("modelo"), resolver=lambda: self.som.achar("mic"))
