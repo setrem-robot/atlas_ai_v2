@@ -394,6 +394,8 @@ class Assistant:
             spoken.append(sentence)
 
         reply = " ".join(spoken).strip()
+        if reply.endswith((",", ";", ":")):  # o resto da frase nao foi dito
+            reply = reply[:-1] + "."
         if not reply:
             self.memoryStore.esquecerPergunta()
         if self.cancelado(turno):

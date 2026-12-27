@@ -53,6 +53,36 @@ class TestStreamSentences:
             "Uma frase completa aqui. e um resto",
         ]
 
+    def testPrimeiraFraseSaiNaVirgulaSemEsperarOPonto(self) -> None:
+        lidos: list[str] = []
+
+        def modelo():
+            for token in ["É o comando ", "que pede dados, ", "como uma lista ", "de compras."]:
+                lidos.append(token)
+                yield token
+
+        frases = streamSentences(modelo())
+        assert next(frases) == "É o comando que pede dados,"
+        assert len(lidos) == 2
+        assert list(frases) == ["como uma lista de compras."]
+
+    def testSoAPrimeiraFraseSaiNaVirgula(self) -> None:
+        texto = "Uma frase completa aqui. Depois outra bem mais longa, com vírgula no meio."
+        assert list(streamSentences([texto])) == [
+            "Uma frase completa aqui.",
+            "Depois outra bem mais longa, com vírgula no meio.",
+        ]
+
+    @pytest.mark.parametrize(
+        "texto",
+        [
+            "Sim, é um robô que conversa com as pessoas.",  # trecho curto demais
+            "O valor aproximado do pi é 3,14 e segue sem fim.",
+        ],
+    )
+    def testVirgulaQueNaoSolta(self, texto: str) -> None:
+        assert list(streamSentences([texto])) == [texto]
+
     def testFluxoVazioNaoEmiteNada(self) -> None:
         assert list(streamSentences([])) == []
 
