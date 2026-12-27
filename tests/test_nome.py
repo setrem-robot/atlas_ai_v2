@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import threading
@@ -42,6 +43,7 @@ def ouvir(roteiro, **opcoes) -> tuple[list[str], VoskEars]:
     ouvido = VoskEars(Path("modelo"), palavra="atlas", **opcoes)
     ordem: list[str] = []
     ouvido.aoOuvirONome(lambda: ordem.append("nome"))
+    ouvido.aoSumirONome(lambda: ordem.append("sumiu"))
     for _ in roteiro:
         ouvido.blocos.put_nowait(b"")
     ouvido.blocos.put_nowait(None)
@@ -72,6 +74,26 @@ class TestOuvido:
     def testCadaFraseValeDeNovo(self) -> None:
         ordem, _ = ouvir(PERGUNTA + PERGUNTA)
         assert ordem.count("nome") == 2
+
+    def testNomeQueSomeNoFinalEAvisado(self) -> None:
+        ordem, _ = ouvir([("parcial", "atlas"), ("fim", ""), *PERGUNTA])
+        assert ordem == ["nome", "sumiu", "nome", "atlas que horas são"]
+
+    def testSilencioSemNomeNaoAvisaNada(self) -> None:
+        assert ouvir([("parcial", "um"), ("fim", "")])[0] == []
+
+    def testMicrofoneQueCaiNoMeioTambemDesfaz(self) -> None:
+        ouvido = VoskEars(Path("modelo"), palavra="atlas")
+        ordem: list[str] = []
+        ouvido.aoOuvirONome(lambda: ordem.append("nome"))
+        ouvido.aoSumirONome(lambda: ordem.append("sumiu"))
+        captura = SimpleNamespace(InputStream=lambda **_: contextlib.nullcontext())
+        ouvido.prepararOOuvido = lambda: None  # type: ignore[method-assign]
+        ouvido.blocos.put_nowait(b"")
+        ouvido.blocos.put_nowait(None)
+        vosk = VoskFalso([("parcial", "atlas")])
+        assert list(ouvido.gravar(captura, 16000, 1, vosk, lambda *_: None)) == []
+        assert ordem == ["nome", "sumiu"]
 
     def testPalavraParecidaNaoEONome(self) -> None:
         ordem, _ = ouvir([("parcial", "atlasão atrás"), ("fim", "atrás")])
@@ -127,10 +149,15 @@ class Ouvido:
     def aoOuvirONome(self, callback) -> None:
         self.nome = callback
 
+    def aoSumirONome(self, callback) -> None:
+        self.sumiu = callback
+
     def escutar(self):
         for passo in self.roteiro:
             if passo == "NOME":
                 self.nome()
+            elif passo == "SUMIU":
+                self.sumiu()
             else:
                 yield Transcricao(texto=passo)
 
@@ -146,6 +173,7 @@ def conversar(roteiro: list[str], *, ocupada: bool = False, falandoAlgo: bool = 
     app.bus = bus
     app.ears = Ouvido(roteiro)  # type: ignore[assignment]
     app.ears.aoOuvirONome(app.aoOuvirONome)
+    app.ears.aoSumirONome(app.aoSumirONome)
     app.assistant = SimpleNamespace(  # type: ignore[assignment]
         isBusy=ocupada, submit=perguntas.append, sayDirectly=ditas.append
     )
@@ -153,6 +181,7 @@ def conversar(roteiro: list[str], *, ocupada: bool = False, falandoAlgo: bool = 
         waitUntilIdle=lambda t: not falandoAlgo, sinalizar=lambda s: None
     )
     app.chamado = None
+    app.conversa = None
     app.aviseiDoFim = False
     app.nomeNoMeio = False
     app.escutar()
@@ -184,6 +213,18 @@ class TestAplicacao:
         *_, ditas, app = conversar([], falandoAlgo=True)
         app.dizerOi("Oi?")
         assert ditas == []
+
+    def testNomeQueSomeDesfazAReacao(self) -> None:
+        ouvindo, perguntas, _, app = conversar(["NOME", "SUMIU"])
+        assert ouvindo == [True, False], "a face ficaria ouvindo"
+        assert app.chamado is None, "diria Oi? para ninguém"
+        assert app.nomeNoMeio is False
+        assert perguntas == []
+
+    def testNomeQueSomeNaoApagaUmChamadoDeVerdade(self) -> None:
+        ouvindo, *_, app = conversar(["NOME", "atlas", "NOME", "SUMIU"])
+        assert ouvindo[-1] is True and app.chamado is not None
+        app.cancelarPergunta()
 
     def testPareciaONomeENaoEraAFaceVolta(self) -> None:
         ouvindo, perguntas, _, app = conversar(["NOME", "atrás da porta"])

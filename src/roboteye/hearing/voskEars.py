@@ -158,6 +158,9 @@ class VoskEars:
             criarDetector(self) if criarDetector else NomeNoParcial(lambda: self.parcial, palavra)
         )
         self.callbackNome: Callable[[], None] | None = None
+        self.callbackSumiu: Callable[[], None] | None = None
+        #: Se quem espera o nome ja foi avisado nesta frase.
+        self.aviseiDoNome = False
         #: O que o Vosk ja entendeu da frase que ainda nao fechou.
         self.parcial = ""
         #: RMS do ultimo bloco do microfone, para a face mostrar que esta ouvindo.
@@ -232,6 +235,10 @@ class VoskEars:
     def aoOuvirONome(self, callback: Callable[[], None] | None) -> None:
         """Registra quem avisar assim que o nome aparece, com a frase ainda aberta."""
         self.callbackNome = callback
+
+    def aoSumirONome(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem desfaz a reacao, se a frase do nome acabar em nada."""
+        self.callbackSumiu = callback
 
     @property
     def falando(self) -> bool:
@@ -353,7 +360,10 @@ class VoskEars:
             # silêncio nenhum antes da primeira palavra.
             self.prepararOOuvido()
             logger.info("escutando pelo microfone (vosk, decodificando enquanto voce fala)")
-            yield from self.reconhecer(reconhecedor)
+            try:
+                yield from self.reconhecer(reconhecedor)
+            finally:
+                self.esquecerONome()  # o microfone caiu com a frase no meio
 
     @staticmethod
     def paraInt16(bloco: np.ndarray) -> bytes:
@@ -397,13 +407,16 @@ class VoskEars:
                     json.loads(reconhecedor.PartialResult()).get("partial", "")
                 )
                 if self.detector.ouvir(bloco) and not self.pausado.is_set():
+                    self.aviseiDoNome = True
                     self.avisar(self.callbackNome)
                 continue
             self.fecharParcial()
             resultado = json.loads(reconhecedor.Result())
             texto = limparTexto(resultado.get("text", ""))
             if not texto:
+                self.esquecerONome()
                 continue
+            self.aviseiDoNome = False  # quem recebe a frase decide o resto
             # O som de "terminei de ouvir" sai antes de a frase ser entregue: é
             # o instante em que quem perguntou pode parar de falar.
             self.avisar(self.callbackFimFrase)
@@ -416,6 +429,12 @@ class VoskEars:
     def fecharParcial(self) -> None:
         self.parcial = ""
         self.detector.recomecar()
+
+    def esquecerONome(self) -> None:
+        """O nome apareceu no parcial, e nenhuma frase veio atras dele."""
+        if self.aviseiDoNome:
+            self.aviseiDoNome = False
+            self.avisar(self.callbackSumiu)
 
     def avisar(self, callback: Callable[[], None] | None) -> None:
         """Toca quem quis ser avisado, sem deixar o aviso derrubar a escuta."""

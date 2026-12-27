@@ -282,6 +282,7 @@ class Application:
             ouvido.aoFecharFrase(self.avisarQueTermineiDeOuvir)
         if isinstance(ouvido, AvisaDoNome):
             ouvido.aoOuvirONome(self.aoOuvirONome)
+            ouvido.aoSumirONome(self.aoSumirONome)
         if isinstance(ouvido, AvisaDoMicrofone):
             ouvido.aoMudarMicrofone(lambda ok: self.bus.publish(ConexaoMudou(MICROFONE, ok=ok)))
             ouvido.aoOuvirZumbido(
@@ -335,8 +336,7 @@ class Application:
                         self.perguntarSeFicouNoAr()
                     elif jaReagi:
                         # Parecia o nome, e a frase inteira mostrou que nao era.
-                        self.cancelarPergunta()
-                        self.bus.publish(ListeningChanged(active=False))
+                        self.desfazerONome()
                     continue
                 if pareceRuido(pergunta):
                     # Pede de novo sem passar pelo modelo nem pelo histórico, e
@@ -374,6 +374,17 @@ class Application:
         self.nomeNoMeio = True
         self.bus.publish(ListeningChanged(active=True))
         self.perguntarSeFicouNoAr()
+
+    def aoSumirONome(self) -> None:
+        """A frase do nome acabou em nada: ninguem esta esperando resposta."""
+        reagi, self.nomeNoMeio = self.nomeNoMeio, False
+        # Com a janela aberta houve um chamado de verdade antes, e ele continua.
+        if reagi and not (self.conversa is not None and self.conversa.aberta()):
+            self.desfazerONome()
+
+    def desfazerONome(self) -> None:
+        self.cancelarPergunta()
+        self.bus.publish(ListeningChanged(active=False))
 
     def nivelDoOuvido(self) -> float | None:
         """RMS atual do microfone, para a face; None se a escuta nao mede nivel.

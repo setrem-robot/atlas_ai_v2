@@ -97,6 +97,10 @@ class AvisaDoNome(Protocol):
         """Registra quem avisar. `None` desliga."""
         ...
 
+    def aoSumirONome(self, callback: Callable[[], None] | None) -> None:
+        """Avisa que o nome apareceu, e a frase acabou sem texto nenhum."""
+        ...
+
 
 @runtime_checkable
 class AvisaAoFecharFrase(Protocol):
