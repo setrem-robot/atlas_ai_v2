@@ -85,6 +85,20 @@ class AvisaDoMicrofone(Protocol):
 
 
 @runtime_checkable
+class AvisaDoNome(Protocol):
+    """Ouvido que percebe o nome do robo antes de a frase fechar."""
+
+    @property
+    def falando(self) -> bool:
+        """Se ha uma frase no meio."""
+        ...
+
+    def aoOuvirONome(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar. `None` desliga."""
+        ...
+
+
+@runtime_checkable
 class AvisaAoFecharFrase(Protocol):
     """Ouvido que sabe avisar no instante em que a captura de uma frase fecha.
 

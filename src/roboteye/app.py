@@ -33,6 +33,7 @@ from roboteye.face.app import FaceApp
 from roboteye.hearing import (
     AvisaAoFecharFrase,
     AvisaDoMicrofone,
+    AvisaDoNome,
     HearingError,
     Ouvido,
     createEars,
@@ -81,6 +82,8 @@ class Application:
     #: Se o sinal de "peguei sua pergunta" ja saiu neste turno. Ver
     #: `_avisar_que_peguei_a_pergunta`.
     aviseiDoFim: bool = False
+    #: O nome ja apareceu na frase que ainda esta sendo dita. Ver `aoOuvirONome`.
+    nomeNoMeio: bool = False
     #: Rede de seguranca da pausa da escuta. Um microfone que fica pausado e um
     #: robo surdo — pior que um lento —, entao a pausa tem prazo de validade.
     destravarEscuta: threading.Timer | None = None
@@ -277,6 +280,8 @@ class Application:
         # desistido de esperar.
         if isinstance(ouvido, AvisaAoFecharFrase):
             ouvido.aoFecharFrase(self.avisarQueTermineiDeOuvir)
+        if isinstance(ouvido, AvisaDoNome):
+            ouvido.aoOuvirONome(self.aoOuvirONome)
         if isinstance(ouvido, AvisaDoMicrofone):
             ouvido.aoMudarMicrofone(lambda ok: self.bus.publish(ConexaoMudou(MICROFONE, ok=ok)))
             ouvido.aoOuvirZumbido(
@@ -297,6 +302,7 @@ class Application:
         self.conversa = conversa
         try:
             for transcricao in self.ears.escutar():
+                jaReagi, self.nomeNoMeio = self.nomeNoMeio, False
                 pergunta = dirigidoAoRobo(
                     transcricao.texto, self.settings.hearing.wakeWord, conversa=conversa
                 )
@@ -324,8 +330,13 @@ class Application:
                     # mostra que esta esperando, que e o unico jeito de quem
                     # falou saber que foi ouvido antes de fazer a pergunta.
                     if conversa.aberta():
-                        self.bus.publish(ListeningChanged(active=True))
+                        if not jaReagi:
+                            self.bus.publish(ListeningChanged(active=True))
                         self.perguntarSeFicouNoAr()
+                    elif jaReagi:
+                        # Parecia o nome, e a frase inteira mostrou que nao era.
+                        self.cancelarPergunta()
+                        self.bus.publish(ListeningChanged(active=False))
                     continue
                 if pareceRuido(pergunta):
                     # Pede de novo sem passar pelo modelo nem pelo histórico, e
@@ -346,6 +357,21 @@ class Application:
             self.bus.publish(ErrorOccurred(message=str(exc), source="hearing"))
         except Exception:
             logger.exception("a escuta parou")
+
+    def aoOuvirONome(self) -> None:
+        """Reage ao nome com a frase ainda no meio: a face vira e o sinal toca.
+
+        So mostra que ouviu. A pergunta continua sendo captada, e quem responde e
+        a frase inteira, uma vez so. Pensando ou falando ela nao se interrompe: o
+        microfone esta pausado, e o nome que chegasse aqui poderia ser o que ela
+        mesma acabou de dizer.
+        """
+        if self.assistant.isBusy or not self.speaker.waitUntilIdle(0):
+            return
+        logger.info("ouvi meu nome")
+        self.nomeNoMeio = True
+        self.bus.publish(ListeningChanged(active=True))
+        self.perguntarSeFicouNoAr()
 
     def nivelDoOuvido(self) -> float | None:
         """RMS atual do microfone, para a face; None se a escuta nao mede nivel.
@@ -486,6 +512,9 @@ class Application:
         # A pergunta pode ter chegado enquanto o relogio corria; responder
         # "Oi?" por cima dela seria falar junto com quem perguntou.
         if self.assistant.isBusy:
+            return
+        if getattr(self.ears, "falando", False):
+            self.perguntarSeFicouNoAr()  # ainda esta perguntando
             return
         try:
             self.assistant.sayDirectly(frase)

@@ -37,6 +37,9 @@ class ReconhecedorFalso:
         self.blocos += 1
         return self.blocos % self.aCada == 0
 
+    def PartialResult(self) -> str:
+        return json.dumps({"partial": ""})
+
     def Result(self) -> str:
         return json.dumps({"text": self.texto})
 

@@ -68,6 +68,7 @@ from roboteye.hearing.microfone import (
     negociarTaxa,
     reduzir,
 )
+from roboteye.hearing.nome import DetectorDoNome, NomeNoParcial
 from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.placas import placas
@@ -132,6 +133,8 @@ class VoskEars:
         taxa: int = TAXA,
         medirConfianca: bool = False,
         resolver: Callable[[], str | int | None] | None = None,
+        palavra: str = "",
+        criarDetector: Callable[[VoskEars], DetectorDoNome] | None = None,
     ) -> None:
         self.modelPath = modelPath
         self.device = device
@@ -150,6 +153,13 @@ class VoskEars:
         self.pausado = threading.Event()
         self.fechado = threading.Event()
         self.callbackFimFrase: Callable[[], None] | None = None
+        #: Quem percebe o nome no meio da frase, e quem avisar.
+        self.detector = (
+            criarDetector(self) if criarDetector else NomeNoParcial(lambda: self.parcial, palavra)
+        )
+        self.callbackNome: Callable[[], None] | None = None
+        #: O que o Vosk ja entendeu da frase que ainda nao fechou.
+        self.parcial = ""
         #: RMS do ultimo bloco do microfone, para a face mostrar que esta ouvindo.
         #: Escrito pela thread de audio e lido pela da face sem cadeado: e um
         #: float so, trocado inteiro, e um quadro atrasado nao se ve.
@@ -218,6 +228,15 @@ class VoskEars:
         é o que faz quem perguntou saber que pode parar de falar.
         """
         self.callbackFimFrase = callback
+
+    def aoOuvirONome(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar assim que o nome aparece, com a frase ainda aberta."""
+        self.callbackNome = callback
+
+    @property
+    def falando(self) -> bool:
+        """Se ha uma frase no meio."""
+        return bool(self.parcial)
 
     def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
         """Registra quem avisar quando o microfone falta e quando ele volta."""
@@ -350,6 +369,7 @@ class VoskEars:
     def reconhecer(self, reconhecedor) -> Iterator[Transcricao]:
         """Alimenta o Vosk e entrega cada frase que ele fecha."""
         ultimoBloco = time.monotonic()
+        self.fecharParcial()
         while not self.fechado.is_set():
             if placas.chamando(olhar=not self.pausado.is_set()):
                 return  # a lista precisa ser refeita: ver `atender`
@@ -373,27 +393,37 @@ class VoskEars:
 
             inicio = time.perf_counter()
             if not reconhecedor.AcceptWaveform(bloco):
+                self.parcial = limparTexto(
+                    json.loads(reconhecedor.PartialResult()).get("partial", "")
+                )
+                if self.detector.ouvir(bloco) and not self.pausado.is_set():
+                    self.avisar(self.callbackNome)
                 continue
+            self.fecharParcial()
             resultado = json.loads(reconhecedor.Result())
             texto = limparTexto(resultado.get("text", ""))
             if not texto:
                 continue
             # O som de "terminei de ouvir" sai antes de a frase ser entregue: é
             # o instante em que quem perguntou pode parar de falar.
-            self.avisarQueFechou()
+            self.avisar(self.callbackFimFrase)
             # Só o tempo do último bloco entra na medida: é o custo real de fechar a
             # frase, e a diferença toda para o Whisper, que mede a frase inteira.
             ms = (time.perf_counter() - inicio) * 1000.0
             logger.info("frase fechada pelo vosk em %.0f ms", ms)
             yield Transcricao(texto=texto, ms=ms, confiancaPalavras=confiancaMedia(resultado))
 
-    def avisarQueFechou(self) -> None:
+    def fecharParcial(self) -> None:
+        self.parcial = ""
+        self.detector.recomecar()
+
+    def avisar(self, callback: Callable[[], None] | None) -> None:
         """Toca quem quis ser avisado, sem deixar o aviso derrubar a escuta."""
-        if self.callbackFimFrase is None:
+        if callback is None:
             return
         try:
-            self.callbackFimFrase()
+            callback()
         except Exception as exc:
             # Um aviso que falha não pode custar a frase que acabou de ser
             # reconhecida: ela é o motivo de tudo isto existir.
-            logger.debug("aviso de fim de frase falhou: %s", exc)
+            logger.debug("aviso da escuta falhou: %s", exc)
