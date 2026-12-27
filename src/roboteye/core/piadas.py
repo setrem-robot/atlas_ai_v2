@@ -31,13 +31,24 @@ _PEDIU_PIADA = re.compile(
 )
 _VAI_CONTAR = re.compile(
     r"\b(vou|deixa eu|posso|quero) (te |lhe )?contar (uma|outra) piada\b"
-    r"|\bquer (ouvir )?(uma|outra) piada\b|\b(sabe|conhece|escuta|ouve) essa\b"
+    r"|\bquer (ouvir )?(uma|outra) piada\b"
+    # So no fim da frase: "voce conhece essa musica" nao anuncia piada nenhuma.
+    r"|\b(sabe|conhece|escuta|ouve) essa( piada| aqui)*$"
 )
+_NAO_QUER = re.compile(r"\bnao (me |quero |precisa |precisa me )*(conta|conte|contar|fala|diz)\b")
 _ADIVINHA = re.compile(r"\bo que e o que e\b")
 _CUMULO = re.compile(r"\b(qual (e )?o|sabe qual (e )?o) cumulo\b")
-_PAVE = re.compile(r"\b(pave|pacume|pacome)\b")
+#: O trocadilho, e nao a receita: "como faz pave" e pergunta.
+_PAVE = re.compile(r"\b(pacume|pacome)\b|\bpave .*\b(comer|come)$|^(mas |ah )?e pave$")
 #: Comeco de pergunta: numa piada anunciada, e o sinal de que veio so o comeco.
 _PERGUNTA = re.compile(r"^(e )?(por que|porque|o que|qual|quem|como|onde|sabe|voce sabe)\b")
+#: Pergunta que nao serve de graca de piada: quem a faz ja mudou de assunto. Fica
+#: de fora o "por que", porque o Vosk troca o "porque" da resposta por ele.
+_OUTRO_ASSUNTO = re.compile(
+    r"^(atlas )?(e )?(qual|quais|quantos|quantas|quanto (e|da|custa)|quem (e|foi)|quando|onde"
+    r"|como (e que|se|faz|funciona)|o que (e|sao|significa)|(me )?(explica|diz|fala)"
+    r"|voce (sabe|conhece|pode|consegue|gosta))\b"
+)
 
 RISOS = (
     "Hahaha! Essa foi boa!",
@@ -89,7 +100,8 @@ class Piadas:
         # Na ordem da conversa: primeiro o que ela estava esperando ouvir.
         if agora < self.esperandoFimAte:
             self.esperandoFimAte = 0.0
-            return self.escolher(RISOS)
+            if not _OUTRO_ASSUNTO.search(s):
+                return self.escolher(RISOS)
 
         if agora < self.esperandoPiadaAte:
             self.esperandoPiadaAte = 0.0
@@ -102,7 +114,7 @@ class Piadas:
         if _VAI_CONTAR.search(s):
             self.esperandoPiadaAte = agora + ESPERA_DO_FIM_S
             return self.escolher(PODE_CONTAR)
-        if _PEDIU_PIADA.search(s):
+        if _PEDIU_PIADA.search(s) and not _NAO_QUER.search(s):
             return self.proximaPiada()
         if _ADIVINHA.search(s) or _CUMULO.search(s):
             return self.ouvirPiada(texto, s, agora)

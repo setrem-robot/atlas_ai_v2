@@ -58,12 +58,13 @@ class TelemetriaConversa:
         self,
         publicar: Publicar,
         *,
-        modeloIa: str,
+        modeloIa: str | Callable[[], str],
         modeloEscuta: str,
         origemIa: Callable[[], str | None] = lambda: None,
     ) -> None:
         self.publicar = publicar
-        self.modeloIa = modeloIa
+        #: Funcao quando ha IA de reserva: quem responde muda com a rede.
+        self.modeloIa = modeloIa if callable(modeloIa) else lambda: modeloIa
         self.modeloEscuta = modeloEscuta
         self.origemIa = origemIa
         self.limpar()
@@ -109,7 +110,7 @@ class TelemetriaConversa:
                 "assistant",
             ):
                 self.publicar(
-                    "ia", {"ts": evento.timestamp, "erro": fonte, "modelo": self.modeloIa}
+                    "ia", {"ts": evento.timestamp, "erro": fonte, "modelo": self.modeloIa()}
                 )
                 self.limpar()
 
@@ -122,7 +123,7 @@ class TelemetriaConversa:
             "ia",
             {
                 "ts": self.resposta.timestamp,
-                "modelo": self.modeloIa if self.pensou else "resposta pronta",
+                "modelo": self.modeloIa() if self.pensou else "resposta pronta",
                 "origem": self.origemIa() if self.pensou else "pi",
                 "ate_falar_s": round(falou - inicio, 2) if falou is not None else None,
                 "resposta_s": round((fim or self.resposta.timestamp) - inicio, 2),

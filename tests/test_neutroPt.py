@@ -142,3 +142,8 @@ class TestTextoNeutroFicaIntacto:
     )
     def testNaoMexe(self, frase: str) -> None:
         assert neutralize(frase) == frase
+
+
+def testTerceiraPessoaNoPassadoNaoEComEla() -> None:
+    assert neutralize("O aluno estava cansado.") == "O aluno estava cansado."
+    assert neutralize("Eu estava cansada.") == "Eu estava sem energia."

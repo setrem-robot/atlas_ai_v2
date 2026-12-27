@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from types import SimpleNamespace
 
+import pytest
+
+from roboteye.core.assistant import FALHOU
 from roboteye.core.events import (
     AssistantReply,
     ErrorOccurred,
@@ -29,6 +34,19 @@ class BrokenLLM:
         return False
 
     def close(self) -> None: ...
+
+
+@pytest.fixture
+def relogio(monkeypatch):
+    """Relógio do assistente, que só anda quando o teste manda.
+
+    No Windows, até o Python 3.12, o de verdade anda em degraus de 15 ms: um
+    `sleep` curto entre duas perguntas pode não mudar a hora.
+    """
+    falso = SimpleNamespace(agora=1000.0)
+    falso.monotonic = lambda: falso.agora
+    monkeypatch.setattr("roboteye.core.assistant.time", falso)
+    return falso
 
 
 class TestAssistant:
@@ -92,19 +110,48 @@ class TestAssistant:
         assert ultima.content == "Uma resposta suficientemente longa para o teste."
         assert not assistant.isBusy
 
-    def testConversaParadaRecomecaDoZero(self, makeAssistant, makeLlm, recorder) -> None:
+    def testConversaParadaRecomecaDoZero(self, makeAssistant, makeLlm, recorder, relogio) -> None:
         llm = makeLlm("Uma resposta suficientemente longa para o teste.")
         assistant, _ = makeAssistant(llm, esquecerAposS=0.0)
 
         assistant.submit("primeira")
         assert recorder.waitFor(SpeechFinished, timeout=10)
         recorder.events.clear()
-        time.sleep(0.01)
         assistant.submit("segunda")
         assert recorder.waitFor(SpeechFinished, timeout=10)
 
         conteudos = [m.content for m in llm.prompts[-1][1:]]
         assert conteudos == ["segunda"]
+
+    def testQuemChegaDepoisNaoPagaPelosXingamentosDoAnterior(
+        self, makeAssistant, makeLlm, relogio
+    ) -> None:
+        assistant, _ = makeAssistant(makeLlm(), language="pt", esquecerAposS=0.0)
+        for _ in range(4):
+            assistant.handleTurn("sua idiota")
+        assert assistant.braveza.seguidos == 1
+
+    def testAConversaSoRecomecaQuandoOPrazoSeCompleta(
+        self, makeAssistant, makeLlm, relogio
+    ) -> None:
+        assistant, _ = makeAssistant(makeLlm(), language="pt", esquecerAposS=120.0)
+        assistant.handleTurn("sua idiota")
+        relogio.agora += 119.0
+        assistant.handleTurn("sua idiota")
+        assert assistant.braveza.seguidos == 2
+        relogio.agora += 120.0
+        assistant.handleTurn("sua idiota")
+        assert assistant.braveza.seguidos == 1
+
+    def testHoraEQuantidadeNaoPassamPeloModelo(self, makeAssistant, makeLlm) -> None:
+        llm = makeLlm("nao era para eu falar")
+        assistant, _ = makeAssistant(llm, language="pt")
+
+        assistant.handleTurn("que horas são")
+        assistant.handleTurn("quantos meses tem um ano")
+
+        assert llm.prompts == []
+        assert "doze" in assistant.memory.buildPrompt()[-1].content
 
     def testConversaSeguidaGuardaOHistorico(self, makeAssistant, makeLlm, recorder) -> None:
         llm = makeLlm("Uma resposta suficientemente longa para o teste.")
@@ -184,6 +231,138 @@ class TestAssistant:
         assert sink.stops >= 1
 
 
+class LLMQueCai:
+    """Falha na primeira pergunta, depois de `antes`; responde na segunda."""
+
+    name = "cai"
+
+    def __init__(self, antes: str = "", aquecer: Exception | None = None) -> None:
+        self.antes = antes
+        self.aquecer = aquecer
+        self.prompts: list[list[str]] = []
+
+    def streamReply(self, messages):
+        self.prompts.append([m.role for m in messages])
+        if len(self.prompts) == 1 and self.aquecer is None:
+            yield self.antes
+            raise LLMError("caiu")
+        yield "Agora a resposta saiu inteira."
+
+    def warmConversation(self, messages) -> None:
+        if self.aquecer:
+            raise self.aquecer
+
+    def isAvailable(self) -> bool:
+        return True
+
+    def close(self) -> None: ...
+
+
+class TestFalhaDoModelo:
+    def testFalhaEDitaENaoDeixaPerguntaSemResposta(self, makeAssistant, recorder) -> None:
+        llm = LLMQueCai()
+        assistant, memory = makeAssistant(llm, language="pt")
+
+        assistant.submit("o que é um bit")
+        assert recorder.waitFor(SpeechFinished, timeout=10)
+        assert memory.buildPrompt()[-1].content == FALHOU
+
+        assistant.submit("o que é um byte")
+        assert recorder.waitFor(AssistantReply, timeout=10)
+        assert llm.prompts[1] == ["system", "user", "assistant", "user"]
+
+    def testFalhaNoMeioGuardaOQueFoiDito(self, makeAssistant, recorder) -> None:
+        assistant, memory = makeAssistant(
+            LLMQueCai("Um bit vale zero ou um, e nada alem disso. E um "), language="pt"
+        )
+
+        assistant.submit("o que é um bit")
+
+        assert recorder.waitFor(SpeechFinished, timeout=10)
+        assert memory.buildPrompt()[-1].content == "Um bit vale zero ou um, e nada alem disso."
+
+    def testErroAoAquecerNaoMataAConversa(self, makeAssistant, recorder) -> None:
+        assistant, _ = makeAssistant(LLMQueCai(aquecer=RuntimeError("fechado")), language="pt")
+        assistant.submit("o que é um bit")
+        assert recorder.waitFor(AssistantReply, timeout=10)
+        time.sleep(0.2)
+        assert assistant.thread is not None and assistant.thread.is_alive()
+
+
+class LLMLento:
+    """Escreve a primeira frase, avisa e so continua quando o teste deixa."""
+
+    name = "lento"
+
+    def __init__(self) -> None:
+        self.comecou = threading.Event()
+        self.liberar = threading.Event()
+        self.prompts: list[list[str]] = []
+
+    def streamReply(self, messages):
+        self.prompts.append([m.content for m in messages])
+        if messages[-1].content != "pergunta velha":
+            yield "Esta e a resposta da pergunta nova."
+            return
+        yield "Primeira frase da resposta velha. "
+        self.comecou.set()
+        self.liberar.wait(5)
+        yield "Segunda frase da resposta velha. "
+        yield "Terceira frase da resposta velha."
+
+    def isAvailable(self) -> bool:
+        return True
+
+    def close(self) -> None: ...
+
+
+class TestInterrupcao:
+    """Calar a voz nao basta: o modelo segue escrevendo a resposta velha."""
+
+    def testPerguntaNovaCalaARespostaVelha(self, makeAssistant, recorder, monkeypatch) -> None:
+        llm = LLMLento()
+        assistant, _ = makeAssistant(llm)
+        ditas: list[str] = []
+        monkeypatch.setattr(assistant.speaker, "say", ditas.append)
+
+        assistant.submit("pergunta velha")
+        assert llm.comecou.wait(5)
+        assistant.submit("pergunta nova")
+        llm.liberar.set()
+
+        assert recorder.waitFor(AssistantReply, timeout=10)
+        assert ditas[-1] == "Esta e a resposta da pergunta nova."
+        assert not [f for f in ditas if "Segunda" in f or "Terceira" in f]
+        assert len(recorder.ofType(AssistantReply)) == 1
+
+    def testPerguntaInterrompidaAntesDaRespostaNaoColaNaSeguinte(
+        self, makeAssistant, makeLlm
+    ) -> None:
+        for velha in ("pergunta velha", "quanto é dois mais dois"):  # pelo modelo e pronta
+            llm = makeLlm("Uma resposta suficientemente longa para o teste.")
+            assistant, _ = makeAssistant(llm, language="pt")
+            assistant.handleTurn(velha, assistant.turno - 1)  # o turno ja foi cancelado
+            assistant.handleTurn("pergunta nova")
+
+            assert [m.content for m in llm.prompts[-1][1:]] == ["pergunta nova"], velha
+
+    def testInterruptParaDeFalarAResposta(self, makeAssistant, monkeypatch) -> None:
+        llm = LLMLento()
+        assistant, _ = makeAssistant(llm)
+        ditas: list[str] = []
+        acabou = threading.Event()
+        monkeypatch.setattr(assistant.speaker, "say", ditas.append)
+        monkeypatch.setattr(assistant.speaker, "endTurn", acabou.set)
+
+        assistant.submit("pergunta velha")
+        assert llm.comecou.wait(5)
+        assistant.interrupt()
+        llm.liberar.set()
+
+        assert acabou.wait(5)
+        assert not [f for f in ditas if "Segunda" in f or "Terceira" in f]
+
+
 class TestLinguagemNeutra:
     """O modelo pequeno espelha o gênero da pergunta; a resposta sai neutra mesmo assim."""
 
@@ -226,6 +405,17 @@ class TestConversationMemory:
             memory.addUser("a próxima")
             assert memory.buildPrompt()[: len(prefixo)] == prefixo, trocas
 
+    def testJanelaCheiaNaoComecaPelaRespostaDaPerguntaQueSaiu(self) -> None:
+        memory = ConversationMemory("sistema", maxMessages=4)
+        for i in range(3):
+            memory.addUser(f"pergunta {i}")
+            memory.addAssistant(f"resposta {i}")
+        memory.addUser("a próxima")
+
+        papeis = [m.role for m in memory.buildPrompt()]
+
+        assert papeis == ["system", "user", "assistant", "user"]
+
     def testPromptComecaComAMensagemDeSistema(self) -> None:
         memory = ConversationMemory("seja breve")
         memory.addUser("olá")
@@ -245,6 +435,13 @@ class TestConversationMemory:
         conteudos = [m.content for m in memory.buildPrompt()[1:]]
 
         assert conteudos == ["segunda", "terceira"]
+
+    def testHistoricoZeroAindaLevaAPergunta(self) -> None:
+        memory = ConversationMemory("sistema", maxMessages=0)
+        memory.addAssistant("resposta velha")
+        memory.addUser("pergunta")
+
+        assert [m.content for m in memory.buildPrompt()[1:]] == ["pergunta"]
 
     def testMensagensVaziasSaoIgnoradas(self) -> None:
         memory = ConversationMemory("sistema")

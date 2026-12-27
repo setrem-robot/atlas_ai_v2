@@ -181,8 +181,8 @@ os fatos e a data (`LLM_PROMPT_CURTO=true`).
 - `scripts/treino/treinar.py`: Unsloth, LoRA rank 32 em todas as camadas, fica
   com o melhor checkpoint pela `eval_loss`.
 - `scripts/treino/instalar-no-pi.sh`: quantiza no Ollama do PC e registra no Pi.
-- `scripts/treino/avaliar.py`: a prova — perguntas que o treino nunca viu,
-  corrigidas sozinhas, com o tempo até o primeiro texto. Aquece com o system de
+- `scripts/treino/avaliar.py`: a prova — perguntas que não estão no treino
+  (mas muitas têm lá uma parecida), corrigidas sozinhas, com o tempo até o primeiro texto. Aquece com o system de
   cada caso, como o robô (senão mede um reprocessamento que o robô nunca paga).
 
 ### Os modelos base
@@ -292,21 +292,34 @@ Com o modelo no platô, o que ele erra sempre foi tirado dele. Em
 - `core/braveza.py`: xingamento → resposta firme; no terceiro seguido, mais
   brava; "desculpa" → perdoa.
 - `core/contas.py`: conta falada ("quanto é sete vezes oito", "raiz quadrada de
-  oitenta e um", "doze ao quadrado") é calculada; uma casa decimal com vírgula,
+  oitenta e um", "metade de cem", "dez por cento de duzentos") é calculada; uma casa decimal com vírgula,
   e "mais ou menos" só quando arredondou.
+- `core/quantidades.py`: "quantos meses tem um ano". Medidas se convertem
+  ("quantos minutos tem três horas"); o resto é uma tabela do que não muda.
+- `core/relogio.py`: hora e data, pelo relógio do Pi.
 - `core/piadas.py`: piadas prontas.
 
 Depois do modelo, `core/text.py`: `pararNoLaco` encerra a geração quando um
 grupo de quatro palavras aparece pela terceira vez, `cortarLaco` apara a frase
-na segunda, e frase igual a uma já dita no turno é pulada.
+na repetição colada ou na terceira, e frase igual a uma já dita no turno é pulada.
 
-**Bateria** (`scripts/treino/bateria.py`, roda no Pi): 56 perguntas em
+**Bateria** (`scripts/treino/bateria.py`, roda no Pi): 64 perguntas em
 conversas, pelo mesmo `Assistant` do robô, sem áudio, corrigidas pelo texto.
 Grava em `~/avaliacoes/bateria-*.jsonl`.
 
 ```bash
-cd ~/atlas_ai_v2 && .venv/bin/python scripts/treino/bateria.py [--modelo M] [--so memoria] [--mostrar]
+cd ~/atlas_ai_v2 && .venv/bin/python scripts/treino/bateria.py [--modelo M] [--so memoria] [--rodadas N] [--mostrar]
 ```
+
+A prova e a bateria dão duas notas, em três rodadas. A principal compara palavra
+e número inteiros. A do **critério antigo** comparava pedaço de texto ("120
+meses" valia por 12) e só serve para comparar com as notas desta página. A faixa
+de 95% diz quanto da diferença pode ser acaso: 46/56 e 48/56 cabem na mesma.
+
+Subir a nota da bateria com resposta pronta não prova que o modelo melhorou, e
+18 das 64 perguntas estão, idênticas, no treino do r2.
+
+A tabela abaixo é de 22/11, com 56 perguntas e o critério antigo:
 
 | | antes | depois das correções |
 |---|---|---|
@@ -348,8 +361,8 @@ inteira e compara com as linhas de base desta página. As ferramentas, uma a uma
 | conversa ponta a ponta | `ssh atlas@atlas.local bash -s rotulo < scripts/medir-conversa.sh` | mediana ≤ 2,5 s, pior ≤ 4 s (a Atlas fala em voz alta) |
 | cache | `journalctl -u ollama` → `prompt eval time` | pergunta real lê ≤ ~20 tokens |
 | escuta | `scripts/escuta-treino/avaliar.py` no Pi, `~/escuta-treino` | frase certa ≥ 77%, RAM ≤ 600 MiB |
-| LLM | `scripts/treino/avaliar.py --modelo <m> [--curto]` no Pi | certas ≥ a do modelo em uso (atlas-qwen-r2: 64/72) |
-| conversa pelo texto | `scripts/treino/bateria.py` no Pi | certas ≥ 48/56 |
+| LLM | `scripts/treino/avaliar.py --modelo <m> [--curto]` no Pi | certas ≥ a do modelo em uso, no mesmo critério (atlas-qwen-r2: 64/72 no antigo; no novo, falta medir) |
+| conversa pelo texto | `scripts/treino/bateria.py` no Pi | falta medir a linha de base das 64 perguntas; as 48/56 eram de outra bateria |
 
 ## Reiniciar o robô
 

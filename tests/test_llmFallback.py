@@ -346,3 +346,16 @@ class TestSwitchDoApp:
         )
         cliente.definirModo("nuvem")  # ja era o padrao
         assert avisos == []
+
+
+def testRedeSemOModeloNaoFicaPiscando() -> None:
+    """O servidor responde, mas sem o modelo: quem atende e o local, sem idas e vindas."""
+    rede, local = IAFalsa("rede"), IAFalsa("local")
+    rede.temModelo = lambda: False  # type: ignore[attr-defined]
+    cliente = montar(rede, local)
+
+    cliente.warmUp(PERGUNTA)
+
+    assert not cliente.usingPrimary
+    assert responder(cliente) == ["local", "local"]
+    assert rede.perguntas == []

@@ -17,11 +17,11 @@ repositório estão em
 — leia aquilo primeiro para qualquer mudança de código. Este arquivo cobre
 só o que falta: a relação (ou falta dela) com o resto do projeto do robô.
 
-## Um ponto de contato com o `orquestrador`, e só um
+## Os pontos de contato com o `orquestrador`
 
 O RobotEye (a "cara" da Atlas) e o `orquestrador` (o "corpo": motores, GPS,
 Wi-Fi) continuam sendo dois programas separados. Mas **deixaram de ser
-desacoplados**: a ponte Bluetooth trouxe um ponto de contato, e ele é o único.
+desacoplados**. São quatro pontos de contato, todos pelo MQTT:
 
 - **`src/roboteye/ble/`** — o Pi anuncia o serviço BLE e publica o que chega
   do celular em `robo/comando/entrada`. (Essa ponte era um ESP32 à parte, que
@@ -38,7 +38,10 @@ desacoplados**: a ponte Bluetooth trouxe um ponto de contato, e ele é o único.
   palavras). Só números, nunca o texto falado. O bridge do Mosquitto e o
   ingestor da nuvem já levam qualquer `robo/telemetria/<tipo>`.
 
-Fora esses três, `src/roboteye/` não conhece MQTT, serial nem GPIO — e a
+- **`src/roboteye/core/controle.py`** — ouve o switch de IA do app (local ou
+  nuvem) no mesmo barramento.
+
+Fora esses quatro, `src/roboteye/` não conhece MQTT, serial nem GPIO — e a
 `Assistant` de `core/assistant.py` continua sendo um "orquestrador" só no
 sentido comum da palavra (liga LLM + memória + voz), sem relação com o
 repositório de mesmo nome.

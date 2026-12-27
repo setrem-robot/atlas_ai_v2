@@ -267,7 +267,7 @@ class FallbackLLMClient:
         esperando por uma resposta nesse meio-tempo.
         """
         self.prompt = messages
-        noAr = self.primary.isAvailable()
+        noAr = self.redeAtende()
         self.setPrimary(noAr)
         # Tambem no arranque, e nao so nas trocas: numa reinicializacao o Ollama
         # local pode ter ficado com o modelo carregado da execucao anterior, e
@@ -314,9 +314,18 @@ class FallbackLLMClient:
         except Exception as exc:
             logger.debug("aquecimento da conversa em %s falhou: %s", alvo.name, exc)
 
+    def redeAtende(self) -> bool:
+        """A IA de rede responderia agora? Servidor de pe sem o modelo nao serve.
+
+        So ver o servidor fazia o robo piscar: cada pergunta falhava, a sondagem
+        dizia "voltou" e o modelo local carregava e saia da memoria sem parar.
+        """
+        temModelo = getattr(self.primary, "temModelo", None)
+        return bool(temModelo() if temModelo else self.primary.isAvailable())
+
     def watch(self) -> None:
         while not self.stop.wait(self.probeInterval):
-            self.setPrimary(self.primary.isAvailable())
+            self.setPrimary(self.redeAtende())
 
     # -- inferencia --------------------------------------------------------
     def streamReply(self, messages: Sequence[ChatMessage]) -> Iterator[str]:

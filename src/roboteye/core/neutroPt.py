@@ -59,7 +59,9 @@ ADJETIVOS: dict[str, tuple[str, str | None]] = {
 
 #: Verbos de estado na primeira pessoa. "Sou" fica de fora de proposito: "sou
 #: com curiosidade" nao existe, e "sou pronta" ninguem diz.
-_ESTADO = r"estou|tô|fico|fiquei|ficarei|estava|estaria|continuo|sigo|me sinto|me senti"
+#: "Estava" e "estaria" servem tambem a terceira pessoa ("o aluno estava
+#: cansado"): so valem com o "eu" na frente.
+_ESTADO = r"estou|tô|fico|fiquei|ficarei|eu estava|eu estaria|continuo|sigo|me sinto|me senti"
 _INTENSOS = {"muito", "muita", "super", "tão", "bem", "bastante"}
 #: O que pode ficar entre o verbo e o adjetivo. "aqui," cobre o "estou aqui,
 #: pronto para ajudar", que o modelo do robo diz com frequencia.

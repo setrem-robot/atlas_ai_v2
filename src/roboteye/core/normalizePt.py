@@ -33,8 +33,8 @@ ABBREVIATIONS = {
     "prof": "professor",
     "profa": "professora",
     "etc": "et cetera",
-    "obs": "observacao",
-    "pag": "pagina",
+    "obs": "observação",
+    "pag": "página",
     "tel": "telefone",
 }
 
@@ -50,11 +50,11 @@ PRONUNCIATIONS = {
 
 #: Unidades seguras de expandir: nao colidem com palavras comuns nem com siglas.
 UNITS = {
-    "km/h": ("quilometro por hora", "quilometros por hora"),
-    "km": ("quilometro", "quilometros"),
+    "km/h": ("quilômetro por hora", "quilômetros por hora"),
+    "km": ("quilômetro", "quilômetros"),
     "kg": ("quilo", "quilos"),
-    "cm": ("centimetro", "centimetros"),
-    "mm": ("milimetro", "milimetros"),
+    "cm": ("centímetro", "centímetros"),
+    "mm": ("milímetro", "milímetros"),
     "ml": ("mililitro", "mililitros"),
     "gb": ("giga", "gigas"),
     "mb": ("mega", "megas"),
@@ -75,6 +75,10 @@ def money(text: str) -> str:
     """`R$ 25,90` -> "vinte e cinco reais e noventa centavos"."""
 
     def replace(match: re.Match[str]) -> str:
+        if scale := match.group("scale"):  # "R$ 2,5 milhões", "R$ 5 mil"
+            cents = match.group("cents")
+            number = spellNumber(match.group("whole") + (f",{cents}" if cents else ""))
+            return f"{number} {scale} {'reais' if scale.lower() == 'mil' else 'de reais'}"
         whole = toInt(match.group("whole"))
         cents = int((match.group("cents") or "0").ljust(2, "0")[:2])
 
@@ -97,11 +101,11 @@ def percent(text: str) -> str:
 
 
 def time(text: str) -> str:
-    """`15:30` -> "quinze e trinta"; `15:00` -> "quinze horas"."""
+    """`15:30` -> "quinze e trinta"; `15:00` e `15h` -> "quinze horas"."""
 
     def replace(match: re.Match[str]) -> str:
-        hour = int(match.group("hour"))
-        minute = int(match.group("minute"))
+        hour = int(match.group("hour") or match.group("alone"))
+        minute = int(match.group("minute") or match.group("minuteH") or 0)
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return match.group(0)
 
@@ -126,7 +130,7 @@ def temperature(text: str) -> str:
 
 
 def units(text: str) -> str:
-    """`5 km` -> "cinco quilometros"."""
+    """`5 km` -> "cinco quilômetros"."""
 
     def replace(match: re.Match[str]) -> str:
         raw = match.group("number")
@@ -142,7 +146,7 @@ def ordinals(text: str) -> str:
     """`1º` -> "primeiro"; `2ª` -> "segunda"."""
 
     def replace(match: re.Match[str]) -> str:
-        marker = match.group("marker")
+        marker = match.group("marker") or match.group("letter").lower()
         return spellOrdinal(int(match.group("number")), feminine=marker in "ªa")
 
     return _ORDINAL.sub(replace, text)
@@ -164,6 +168,19 @@ def pronunciations(text: str) -> str:
         return PRONUNCIATIONS[match.group(1).lower()]
 
     return _PRONUNCIATION.sub(replace, text)
+
+
+def dottedDecimal(text: str) -> str:
+    """`3.5` -> "três ponto cinco", que serve para medida e para versao.
+
+    `1.234` e milhar e `1.2.3` nao e um numero so: ficam para as outras regras.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        whole, fraction = match.groups()
+        return spellDecimal(int(whole), fraction).replace("vírgula", "ponto")
+
+    return _DOTTED.sub(replace, text)
 
 
 def numbers(text: str) -> str:
@@ -199,12 +216,17 @@ def spellNumber(raw: str) -> str:
 _RAW = r"\d{1,3}(?:\.\d{3})+|\d+"
 
 _MONEY = re.compile(
-    rf"R\$\s*(?P<whole>{_RAW})(?:,(?P<cents>\d{{1,2}}))?",
+    rf"R\$\s*(?P<whole>{_RAW})(?:,(?P<cents>\d{{1,2}}))?"
+    r"(?:\s+(?P<scale>mil|milh(?:ão|ões)|bilh(?:ão|ões))\b)?",
     re.IGNORECASE,
 )
 _PERCENT = re.compile(rf"(?P<number>-?(?:{_RAW})(?:,\d+)?)\s*%")
-_TIME = re.compile(r"\b(?P<hour>\d{1,2})[:h](?P<minute>\d{2})\b")
-_TEMPERATURE = re.compile(rf"(?P<number>-?(?:{_RAW})(?:,\d+)?)\s*(?:°|graus?\s+)C?\b")
+_TIME = re.compile(
+    r"\b(?:(?P<hour>\d{1,2})(?::(?P<minute>\d{2})h?|h(?P<minuteH>\d{2})(?:min)?)"
+    r"|(?P<alone>\d{1,2})h)\b"
+)
+# So com o "C": "30 graus" a regra dos numeros ja resolve, e "1°" e ordinal.
+_TEMPERATURE = re.compile(rf"(?P<number>-?(?:{_RAW})(?:,\d+)?)\s*(?:°\s*|graus?\s+)C\b")
 
 
 def longestFirst(words: object) -> str:
@@ -221,9 +243,13 @@ _UNIT = re.compile(
     rf"(?P<number>-?(?:{_RAW})(?:,\d+)?)\s*(?P<unit>{longestFirst(UNITS)})\b",
     re.IGNORECASE,
 )
-_ORDINAL = re.compile(r"\b(?P<number>\d{1,2})\s*(?P<marker>[ºª°ao])(?![a-z])", re.IGNORECASE)
+# "1a" e "1o" so grudados: em "10 a 20 alunos" o "a" e preposicao.
+_ORDINAL = re.compile(
+    r"\b(?P<number>\d{1,2})(?:\s*(?P<marker>[ºª°])|(?P<letter>[ao]))(?!\w)", re.IGNORECASE
+)
 _ABBREV = re.compile(rf"\b({longestFirst(ABBREVIATIONS)})\.", re.IGNORECASE)
 _PRONUNCIATION = re.compile(rf"\b({longestFirst(PRONUNCIATIONS)})\b", re.IGNORECASE)
+_DOTTED = re.compile(r"(?<![\d.,:])(\d+)\.(\d{1,2}|\d{4,})(?![\d:]|[.,]\d)")
 # Os dois-pontos ao redor sao um veto: um numero grudado num deles faz parte de
 # algo maior — uma hora, um placar, uma duracao. A regra da hora ja teve a sua
 # chance e, se recusou, foi porque nao reconheceu o formato. Ler as metades como
@@ -240,5 +266,6 @@ _RULES = (
     ordinals,
     abbreviations,
     pronunciations,
+    dottedDecimal,
     numbers,
 )

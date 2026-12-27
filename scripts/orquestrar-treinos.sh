@@ -86,10 +86,14 @@ provar() {
     rm -rf "$SAI/r$1" && mkdir -p "$SAI/r$1" && cp -r ~/atlas-run/r$1/atlas-1b "$SAI/r$1/" || return 1
     "$GB" -lc "cd '$(winp "$SAI/r$1")' && TEMPLATE_DE=$TPL bash '$(winp "$S")/treino/instalar-no-pi.sh' $DEST $m" \
         >> "$S/treino/treino.log" 2>&1 || { log "pi: instalar $m falhou (treino/treino.log)"; return 1; }
+    # O corretor vai inteiro, com a leitura de números e a lista de palavras: a nota
+    # não pode mudar com a versão do robô.
     "$GB" -lc "ssh $DEST 'mkdir -p ~/bench/scripts/treino ~/avaliacoes && ln -sfn ~/atlas_ai_v2/src ~/bench/src' \
-        && scp -q '$(winp "$S")/treino/avaliar.py' $DEST:bench/scripts/treino/" >> "$LOG" 2>&1
+        && cd '$(winp "$S")' && scp -q treino/avaliar.py ../src/roboteye/core/contas.py \
+        ../src/roboteye/core/palavrasProibidas.py $DEST:bench/scripts/treino/" >> "$LOG" 2>&1 \
+        || { log "pi: não copiei o corretor da prova"; return 1; }
     local P="cd ~/atlas_ai_v2 && .venv/bin/python ~/bench/scripts/treino/avaliar.py"
-    noPi "$P --modelo $m --curto --mostrar > ~/avaliacoes/$m.txt 2>&1; tail -n2 ~/avaliacoes/$m.txt" >> "$LOG" 2>&1
+    noPi "$P --modelo $m --curto --mostrar > ~/avaliacoes/$m.txt 2>&1; tail -n6 ~/avaliacoes/$m.txt" >> "$LOG" 2>&1
     NOTA_R=$(noPi "cat ~/avaliacoes/$m.txt" 2>/dev/null | grep -oE "^$m: [0-9]+" | grep -oE '[0-9]+$')
     [[ -n "$NOTA_R" ]] || { log "pi: a prova de $m não deu nota (~/avaliacoes/$m.txt)"; return 1; }
     log "pi: $m acertou $NOTA_R"

@@ -6,13 +6,16 @@ soletram, inventam, ou pulam. Escrever o numero por extenso antes de mandar para
 a sintese resolve o problema na origem — e nao ha jeito de contornar isso do
 lado do audio.
 
+As palavras levam acento, ao contrario dos comentarios: o Piper le pelas regras
+do espeak, e "tres" sai "tris", "virgula" sai "virGUla".
+
 O portugues traz duas armadilhas que o ingles nao tem:
 
 * **Concordancia.** "um"/"uma" e "dois"/"duas" mudam com o genero do que contam,
   e as centenas tambem ("duzentos reais", "duzentas pessoas"). Quem chama passa
   o genero; o padrao e masculino.
 * **O "e".** Ao contrario do ingles, ele e obrigatorio entre as ordens de
-  grandeza — "cento e vinte e tres" —, mas some antes das centenas redondas
+  grandeza — "cento e vinte e três" —, mas some antes das centenas redondas
   ("mil duzentos", nao "mil e duzentos"), exceto quando o que vem depois e
   redondo ("mil e duzentos" esta certo se for exatamente 1200).
 """
@@ -23,7 +26,7 @@ UNITS = (
     "zero",
     "um",
     "dois",
-    "tres",
+    "três",
     "quatro",
     "cinco",
     "seis",
@@ -72,9 +75,9 @@ HUNDREDS = (
 SCALES = (
     ("", ""),
     ("mil", "mil"),
-    ("milhao", "milhoes"),
-    ("bilhao", "bilhoes"),
-    ("trilhao", "trilhoes"),
+    ("milhão", "milhões"),
+    ("bilhão", "bilhões"),
+    ("trilhão", "trilhões"),
 )
 
 #: Palavras que mudam no feminino. As centenas seguem o mesmo padrao (-entos
@@ -96,7 +99,7 @@ def spell(value: int, *, feminine: bool = False) -> str:
 
 
 def spellDecimal(whole: int, fraction: str, *, feminine: bool = False) -> str:
-    """Escreve um numero com virgula: `3,5` vira "tres virgula cinco".
+    """Escreve um numero com virgula: `3,5` vira "três vírgula cinco".
 
     Os digitos depois da virgula sao lidos um a um, que e como se le em voz alta
     quando eles nao formam uma unidade conhecida.
@@ -104,7 +107,7 @@ def spellDecimal(whole: int, fraction: str, *, feminine: bool = False) -> str:
     digits = " ".join(UNITS[int(d)] for d in fraction if d.isdigit())
     if not digits:
         return spell(whole, feminine=feminine)
-    return f"{spell(whole, feminine=feminine)} virgula {digits}"
+    return f"{spell(whole, feminine=feminine)} vírgula {digits}"
 
 
 def spellYear(value: int) -> str:
@@ -121,10 +124,10 @@ def spellOrdinal(value: int, *, feminine: bool = False) -> str:
         "quarto",
         "quinto",
         "sexto",
-        "setimo",
+        "sétimo",
         "oitavo",
         "nono",
-        "decimo",
+        "décimo",
     )
     if not 1 <= value <= len(names):
         return spell(value, feminine=feminine)
@@ -191,7 +194,7 @@ def nameGroup(group: int, index: int, feminine: bool) -> str:
         prefix = "" if group == 1 else spell(group, feminine=feminine)
         return f"{prefix} {singular}".strip()
 
-    # Milhao e acima contam coisas masculinas: "duas milhoes" nao existe.
+    # Milhao e acima contam coisas masculinas: "duas milhões" nao existe.
     scale = singular if group == 1 else plural
     return f"{spell(group)} {scale}"
 

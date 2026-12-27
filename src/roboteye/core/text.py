@@ -127,15 +127,34 @@ _PENDURADAS = {
 }
 
 
-def _repeticao(texto: str, n: int = 4, vezes: int = 2) -> int | None:
-    """Indice da palavra onde um trecho de `n` palavras aparece pela `vezes`-esima vez."""
-    palavras = [p.lower() for p in re.findall(r"\w+", texto)]
-    contagem: dict[tuple[str, ...], int] = {}
+def _repeticao(texto: str, n: int = 4, *, colada: bool = False) -> int | None:
+    """Indice da palavra onde um trecho de `n` palavras aparece pela terceira vez.
+
+    Com `colada`, vale tambem a segunda vez, se tudo desde a primeira se repete
+    logo em seguida, ou com uma palavra so no meio, sem virgula. Longe uma da
+    outra, a repeticao costuma ser comparacao: "primeiro a entrar, primeiro a
+    sair, e a pilha e ultimo a entrar, primeiro a sair".
+    """
+    achadas = list(re.finditer(r"\w+", texto))
+    palavras = [p.group().lower() for p in achadas]
+    vistos: dict[tuple[str, ...], list[int]] = {}
     for i in range(len(palavras) - n + 1):
-        trecho = tuple(palavras[i : i + n])
-        contagem[trecho] = contagem.get(trecho, 0) + 1
-        if contagem[trecho] == vezes:
+        antes = vistos.setdefault(tuple(palavras[i : i + n]), [])
+        if len(antes) == 2:
             return i
+        if colada and antes:
+            inicio, tamanho = antes[-1], i - antes[-1]
+            if palavras[inicio:i] == palavras[i : i + tamanho]:
+                return i
+            tamanho -= 1  # a palavra do meio: "um bolo de chocolate com um bolo de chocolate"
+            entre = texto[achadas[i - 2].end() : achadas[i].start()]
+            if (
+                tamanho >= n
+                and palavras[inicio : i - 1] == palavras[i : i + tamanho]
+                and not re.search(r"[,;:]", entre)
+            ):
+                return i
+        antes.append(i)
     return None
 
 
@@ -152,7 +171,7 @@ def pararNoLaco(tokens: Iterable[str], *, n: int = 4) -> Iterator[str]:
         texto += token
         # Ate o ultimo espaco: palavra pela metade nao conta como repeticao. Tres
         # vezes, nao duas: citar "Engenharia de Computacao" duas vezes e normal.
-        if _repeticao(texto[: texto.rfind(" ") + 1], n, vezes=3) is not None:
+        if _repeticao(texto[: texto.rfind(" ") + 1], n) is not None:
             fechar = getattr(tokens, "close", None)
             if fechar:
                 fechar()
@@ -161,7 +180,7 @@ def pararNoLaco(tokens: Iterable[str], *, n: int = 4) -> Iterator[str]:
 
 def cortarLaco(frase: str, *, n: int = 4) -> str:
     """A frase ate antes do trecho repetido, fechada com ponto; sem laco, ela mesma."""
-    inicio = _repeticao(frase, n)
+    inicio = _repeticao(frase, n, colada=True)
     if inicio is None:
         return frase
     palavras = list(re.finditer(r"\w+", frase))

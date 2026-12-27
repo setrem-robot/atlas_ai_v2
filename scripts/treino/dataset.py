@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from roboteye.llm.memory import hojePorExtenso  # noqa: E402
 from roboteye.llm.persona import PROMPT_CURTO  # noqa: E402
 
-#: Os fatos que o robô tem hoje em persona/atlas.memoria.md.
+#: Os fatos do treino. Os do robô ficam em persona/atlas.memoria.md, fora do git, e podem ser outros.
 FATOS_REAIS = [
     'o aluno mais velho do curso é o Eduardo Goetz e ele esta no "decimo catorze" semestre',
     "o diretor da setrem é o Antonio Ternes",
@@ -613,13 +613,17 @@ def gerar(semente: int = 7) -> list[dict]:
             pergunta, resposta = rng.choice(independentes)
             saida.append(exemplo(sistema(rng, distratores(), d), comoOVoskOuve(pergunta, rng), resposta, antes=antes))
 
-    # A prova (avaliar.py) nunca entra no treino, nem dita de outro jeito exato.
+    # A prova (avaliar.py) nunca entra no treino, nem no meio de uma conversa:
+    # o treino aprende também as respostas do histórico.
     def semNome(texto: str) -> str:
         return re.sub(r"^((o|ei|e ai) )?atlas ", "", simples(texto))
 
     prova = {semNome(c.pergunta) for c in TESTE}
     antes = len(saida)
-    saida = [e for e in saida if semNome(e["messages"][-2]["content"]) not in prova]
+    saida = [
+        e for e in saida
+        if not any(m["role"] == "user" and semNome(m["content"]) in prova for m in e["messages"])
+    ]
     print(f"{antes - len(saida)} exemplos iguais à prova descartados", file=sys.stderr)
     rng.shuffle(saida)
     return saida
