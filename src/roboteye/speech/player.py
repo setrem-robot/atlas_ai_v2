@@ -99,7 +99,7 @@ class SoundDeviceSink:
             self.stream = self.abrir(sd, audioFormat)
         except Exception as exc:
             # A placa pode ter chegado depois do arranque (ver `placas.py`).
-            if not placas.refazer():
+            if not placas.refazer(pedir=True):
                 raise SpeechError(f"nao foi possivel abrir o dispositivo de audio: {exc}") from exc
             try:
                 self.stream = self.abrir(sd, audioFormat)

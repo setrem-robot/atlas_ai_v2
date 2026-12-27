@@ -250,6 +250,8 @@ class SomFalso(types.ModuleType):
         super().__init__("sounddevice")
         self.plugada = False
         self.listada = False
+        #: A caixa de som, quando é outra placa que não a do microfone.
+        self.caixa = self.caixaListada = True
         self.abertos = 0
         self.varreduras = 0
         self.iniciado = True
@@ -292,7 +294,13 @@ class SomFalso(types.ModuleType):
             def close(self) -> None:
                 som.abertos -= 1
 
-        self.InputStream = self.RawOutputStream = Stream
+        class Saida(Stream):
+            def __init__(self, **kwargs) -> None:
+                if not som.caixaListada:
+                    raise OSError("Error querying device -1")
+                super().__init__(**kwargs)
+
+        self.InputStream, self.RawOutputStream = Stream, Saida
 
     def _terminate(self) -> None:
         self.derrubado = self.derrubado or self.abertos > 0
@@ -306,7 +314,7 @@ class SomFalso(types.ModuleType):
             raise OSError("Error initializing PortAudio")
         self.iniciado = True
         self.varreduras += 1
-        self.listada = self.plugada
+        self.listada, self.caixaListada = self.plugada, self.caixa
 
 
 @pytest.fixture
@@ -316,7 +324,7 @@ def som(monkeypatch) -> SomFalso:
     novas = placasMod.Placas()
     for modulo in (placasMod, micMod, voskMod, playerMod):
         monkeypatch.setattr(modulo, "placas", novas)
-    monkeypatch.setattr(placasMod, "retrato", lambda: ("com placa" if falso.plugada else "sem",))
+    monkeypatch.setattr(placasMod, "retrato", lambda: (str((falso.plugada, falso.caixa)),))
     return falso
 
 
@@ -458,6 +466,36 @@ class TestPlacaQueChegaDepois:
         assert not playerMod.placas.refazer()
         assert som.varreduras == 0
         assert not som.derrubado
+
+    @pytest.mark.parametrize("falando", [False, True])
+    def testACaixaPlugadaDepoisFalaComOMicrofoneAberto(self, som, escutando, falando) -> None:
+        """Microfone em outra placa: ele nunca fecha, e a voz ficava muda."""
+        som.caixaListada = False
+        som.capturando.clear()
+        if falando:
+            escutando.pausar()  # é o que o robô faz enquanto fala
+        sink = SoundDeviceSink()
+        with pytest.raises(SpeechError):
+            sink.start(FORMATO)
+
+        assert som.capturando.wait(5), "a escuta não soltou o microfone, ou não o reabriu"
+        sink.start(FORMATO)
+        sink.write(b"\x01\x02")
+        assert som.varreduras == 1
+        assert not som.derrubado
+
+    def testSemCaixaNenhumaOMicrofoneNaoFicaReabrindo(self, som, escutando, monkeypatch) -> None:
+        som.caixa = som.caixaListada = False
+        agora = [1000.0]
+        monkeypatch.setattr(placasMod, "time", types.SimpleNamespace(monotonic=lambda: agora[0]))
+        for _ in range(60):  # dez minutos falando a cada 10 s
+            som.capturando.clear()
+            with pytest.raises(SpeechError):
+                SoundDeviceSink().start(FORMATO)
+            if playerMod.placas.pedido:
+                assert som.capturando.wait(5)
+            agora[0] += 10.0
+        assert som.varreduras < 12
 
     def testSemMudancaNaoFicaRefazendoALista(self, som, monkeypatch) -> None:
         agora = [1000.0]

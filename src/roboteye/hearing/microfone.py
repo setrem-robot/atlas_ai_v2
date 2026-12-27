@@ -319,7 +319,10 @@ class Microfone:
         while not self.fechado:
             try:
                 yield from self.umaCaptura(sd)
-                return  # saiu limpo: alguém chamou `fechar()`
+                if not placas.atender():
+                    return  # saiu limpo: alguém chamou `fechar()`
+                self.descartarPendentes()
+                continue
             except capturaParou as motivo:
                 espera = self.insistencia.caiu(f"parou de entregar audio: {motivo}")
             except HearingError as exc:
@@ -460,6 +463,8 @@ class Microfone:
         ultimoBloco = time.monotonic()
 
         while not self.fechado:
+            if placas.pedido:
+                return  # a voz precisa da lista refeita: ver `atender`
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:

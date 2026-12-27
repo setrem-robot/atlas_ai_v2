@@ -8,6 +8,10 @@ lista, `Error querying device -1`; refeita, abre.
 Refazer fecha tudo o que esta aberto, e a escuta e a voz moram em threads
 diferentes do mesmo processo. Por isso as duas dizem aqui quando estao usando o
 som, e a lista so e refeita com ninguem usando.
+
+O microfone fica aberto o tempo todo. Quando e a voz que nao acha a placa dela,
+ela deixa um pedido, e a escuta fecha o microfone, refaz a lista e o reabre. A
+frase que falhou se perde; a voz volta numa das seguintes.
 """
 
 from __future__ import annotations
@@ -55,6 +59,8 @@ class Placas:
         self.visto: tuple[str | None, ...] | None = None
         self.mudouEm = 0.0
         self.refeitaEm = 0.0
+        #: A voz precisa de uma lista nova, e o microfone esta aberto.
+        self.pedido = False
         #: Pede a voz que solte a placa se estiver calada (ver `SoundDeviceSink`).
         self.soltarVoz: Callable[[], None] | None = None
 
@@ -75,8 +81,19 @@ class Placas:
         with self.trava:
             self.usos = max(0, self.usos - 1)
 
-    def refazer(self) -> bool:
-        """Refaz a lista, se valer a pena e ninguem estiver usando o som."""
+    def atender(self) -> bool:
+        """Refaz a lista que a voz pediu. Chamado com o microfone ja fechado."""
+        if not self.pedido:
+            return False
+        self.pedido = False
+        self.refazer()
+        return True
+
+    def refazer(self, *, pedir: bool = False) -> bool:
+        """Refaz a lista, se valer a pena e ninguem estiver usando o som.
+
+        Com `pedir`, se houver alguem usando, a escuta e chamada a soltar.
+        """
         agora = time.monotonic()
         atual = retrato()
         if atual != self.visto:
@@ -88,6 +105,7 @@ class Placas:
             self.soltarVoz()
         with self.trava:
             if self.usos:
+                self.pedido = self.pedido or pedir
                 return False
             # So agora: se alguem estava usando, a mudanca continua por ver.
             self.visto = atual
@@ -105,6 +123,7 @@ class Placas:
                 logger.debug("nao consegui refazer a lista de placas: %s", exc)
                 return False
             self.geracao += 1
+            self.pedido = False
         logger.debug("lista de placas de som refeita")
         return True
 
