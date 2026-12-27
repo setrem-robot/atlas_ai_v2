@@ -5,9 +5,10 @@ from __future__ import annotations
 import pytest
 
 from roboteye import voiceCatalog
-from roboteye.cli import buildParser, main
+from roboteye.cli import announceWeb, buildParser, main
 from roboteye.config import FaceSettings, LLMSettings, Settings, VoiceSettings
 from roboteye.diagnostics import Status, runDiagnostics
+from roboteye.web import WebConfig
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +62,23 @@ class TestParser:
     def testComandoInvalidoEncerra(self) -> None:
         with pytest.raises(SystemExit):
             buildParser().parse_args(["inexistente"])
+
+
+class TestAnuncioDaPagina:
+    """O PIN ficava no journal, guardado, a cada arranque do serviço."""
+
+    def anuncio(self, monkeypatch, terminal: bool) -> str:
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal, raising=False)
+        return announceWeb(WebConfig(host="127.0.0.1", port=8080, pin="424242"))
+
+    def testOServicoNaoMostraOPin(self, monkeypatch, capsys) -> None:
+        texto = self.anuncio(monkeypatch, terminal=False)
+        assert "424242" not in texto
+        assert "http://127.0.0.1:8080" in texto
+        assert "ROBOTEYE_WEB_PIN" in texto
+
+    def testNoTerminalOPinAparece(self, monkeypatch, capsys) -> None:
+        assert "PIN: 424242" in self.anuncio(monkeypatch, terminal=True)
 
 
 class TestComandos:

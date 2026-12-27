@@ -1037,6 +1037,9 @@ Configuracao pelo navegador:
   PIN: 678613
 ```
 
+O PIN só aparece assim num terminal. No serviço ele não vai para o log: é o
+`ROBOTEYE_WEB_PIN` do `.env`, que o setup grava.
+
 Ela sobe junto com o robô (`roboteye run`, `chat` ou `face`) e também pode rodar
 sozinha com `roboteye web`. De lá dá para trocar a voz, a personalidade, a cor
 dos olhos — e, o que mais importa numa instalação real, **apontar para a máquina
