@@ -23,6 +23,7 @@ def createEars(settings: HearingSettings) -> Ouvido | None:
             return WhisperEars(
                 settings.model,
                 device=resolverEntrada(settings.device),
+                resolver=lambda: resolverEntrada(settings.device),
                 cpuThreads=settings.cpuThreads,
                 modelDir=str(settings.modelPath),
                 # 0 quer dizer "meça a sala": o microfone entende `None`.
@@ -35,6 +36,7 @@ def createEars(settings: HearingSettings) -> Ouvido | None:
             return VoskEars(
                 settings.modelPath / settings.voskModel,
                 device=resolverEntrada(settings.device),
+                resolver=lambda: resolverEntrada(settings.device),
             )
         case other:  # pragma: no cover - config.py ja valida
             raise ValueError(f"backend de escuta desconhecido: {other!r}")

@@ -10,11 +10,14 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.base import AudioFormat, SpeechError
 from roboteye.speech.devices import AUTO, resolverSaida
+from roboteye.speech.placas import placas
 
 if TYPE_CHECKING:
     from roboteye.config import VoiceSettings
@@ -52,12 +55,31 @@ class SoundDeviceSink:
 
     name = "sounddevice"
 
-    def __init__(self, device: str | int | None = None) -> None:
+    def __init__(
+        self,
+        device: str | int | None = None,
+        *,
+        resolver: Callable[[], str | int | None] | None = None,
+    ) -> None:
         self.device = device
+        #: Procura a placa de novo quando a lista delas muda.
+        self.resolver = resolver
+        self.geracao = placas.geracao
         self.stream: Any | None = None
         self.format: AudioFormat | None = None
+        #: Segurado enquanto um bloco toca: e o que impede `soltar` de tirar a
+        #: placa no meio da fala.
+        self.tocando = threading.Lock()
+        #: `stop` vem de outra thread, no meio de um `write`, e nao pode esperar
+        #: por ele; este cadeado so evita mexer num stream que esta fechando.
+        self.fechando = threading.RLock()
 
     def start(self, audioFormat: AudioFormat) -> None:
+        with self.tocando:
+            self.garantir(audioFormat)
+
+    def garantir(self, audioFormat: AudioFormat) -> None:
+        """Deixa um stream deste formato aberto."""
         if self.stream is not None and self.format == audioFormat:
             return
 
@@ -74,20 +96,61 @@ class SoundDeviceSink:
             )
 
         try:
-            self.stream = sd.RawOutputStream(
+            self.stream = self.abrir(sd, audioFormat)
+        except Exception as exc:
+            # A placa pode ter chegado depois do arranque (ver `placas.py`).
+            if not placas.refazer():
+                raise SpeechError(f"nao foi possivel abrir o dispositivo de audio: {exc}") from exc
+            try:
+                self.stream = self.abrir(sd, audioFormat)
+            except Exception as outra:
+                raise SpeechError(
+                    f"nao foi possivel abrir o dispositivo de audio: {outra}"
+                ) from outra
+
+        self.format = audioFormat
+
+    def abrir(self, sd: Any, audioFormat: AudioFormat) -> Any:
+        placas.ocupar()
+        try:
+            if self.resolver is not None and self.geracao != placas.geracao:
+                self.geracao = placas.geracao
+                self.device = self.resolver()
+            stream = sd.RawOutputStream(
                 samplerate=audioFormat.sampleRate,
                 channels=audioFormat.channels,
                 dtype="int16",
                 device=self.device,
             )
-            self.stream.start()
-        except Exception as exc:
-            self.stream = None
-            raise SpeechError(f"nao foi possivel abrir o dispositivo de audio: {exc}") from exc
+            try:
+                stream.start()
+            except Exception:
+                stream.close()
+                raise
+            return stream
+        except Exception:
+            placas.liberar()
+            raise
 
-        self.format = audioFormat
+    def soltar(self) -> None:
+        """Devolve a placa se nada estiver tocando; a proxima fala a reabre."""
+        if not self.tocando.acquire(blocking=False):
+            return
+        try:
+            # O formato fica: um `write` logo a seguir sabe o que reabrir.
+            formato = self.format
+            self.close()
+            self.format = formato
+        finally:
+            self.tocando.release()
 
     def write(self, audio: bytes) -> None:
+        with self.tocando:
+            self.escrever(audio)
+
+    def escrever(self, audio: bytes) -> None:
+        if self.stream is None and self.format is not None:
+            self.garantir(self.format)
         if self.stream is None:
             raise SpeechError("write() chamado antes de start()")
         try:
@@ -106,6 +169,10 @@ class SoundDeviceSink:
             raise SpeechError(f"a saida de audio falhou: {exc}") from exc
 
     def stop(self) -> None:
+        with self.fechando:
+            self.abortar()
+
+    def abortar(self) -> None:
         if self.stream is None:
             return
 
@@ -121,14 +188,16 @@ class SoundDeviceSink:
             self.close()
 
     def close(self) -> None:
-        if self.stream is not None:
-            try:
-                self.stream.stop()
-                self.stream.close()
-            except Exception:
-                logger.debug("erro ao fechar o stream de audio", exc_info=True)
-            self.stream = None
-        self.format = None
+        with self.fechando:
+            if self.stream is not None:
+                try:
+                    self.stream.stop()
+                    self.stream.close()
+                except Exception:
+                    logger.debug("erro ao fechar o stream de audio", exc_info=True)
+                self.stream = None
+                placas.liberar()
+            self.format = None
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +309,9 @@ def createAudioSink(settings: VoiceSettings) -> AudioSink:
     except (ImportError, OSError) as exc:
         logger.debug("sounddevice indisponivel (%s)", exc)
     else:
-        return SoundDeviceSink(device)
+        saida = SoundDeviceSink(device, resolver=lambda: resolverSaida(settings.audioDevice))
+        placas.soltarVoz = saida.soltar
+        return saida
 
     if sys.platform.startswith("linux") and shutil.which("aplay"):
         logger.info("usando aplay como saida de audio")

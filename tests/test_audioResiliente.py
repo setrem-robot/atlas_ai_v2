@@ -26,16 +26,25 @@ import queue
 import sys
 import threading
 import types
+from itertools import count
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from roboteye.hearing import microfone as micMod
+from roboteye.hearing import voskEars as voskMod
 from roboteye.hearing.microfone import BLOCO, Microfone
+from roboteye.hearing.voskEars import VoskEars
+from roboteye.speech import placas as placasMod
+from roboteye.speech import player as playerMod
 from roboteye.speech.base import AudioFormat, SpeechError
 from roboteye.speech.player import AplaySink, SoundDeviceSink
 
 FORMATO = AudioFormat(sampleRate=22050, channels=1, sampleWidth=2)
+
+#: Um relógio que só anda quando alguém olha.
+relogio = count(0.0, 1.0).__next__
 
 
 # ---------------------------------------------------------------------------
@@ -229,3 +238,199 @@ class TestEscutaPercebeODispositivoMudo:
         m.descartarPendentes()
         with pytest.raises(queue.Empty):
             m.blocos.get_nowait()
+
+
+# ---------------------------------------------------------------------------
+# C-14: o robô liga sem a placa de som, e ela chega depois
+# ---------------------------------------------------------------------------
+class SomFalso(types.ModuleType):
+    """O `sounddevice` como ele é: a lista de placas só muda ao reiniciar."""
+
+    def __init__(self) -> None:
+        super().__init__("sounddevice")
+        self.plugada = False
+        self.listada = False
+        self.abertos = 0
+        self.varreduras = 0
+        #: Quantos blocos cada abertura entrega antes de a placa emudecer.
+        self.blocosPorAbertura = 3
+        som = self
+
+        class Stream:
+            def __init__(self, callback=None, blocksize=0, **kwargs) -> None:
+                if not som.listada:
+                    raise OSError("Sample format not supported")
+                self.callback, self.tamanho = callback, blocksize
+                self.escrito = bytearray()
+                som.abertos += 1
+                som.ultimo = self
+
+            def __enter__(self):
+                for _ in range(som.blocosPorAbertura if self.callback else 0):
+                    self.callback(np.zeros((self.tamanho, 1), dtype=np.float32), 0, None, None)
+                return self
+
+            def __exit__(self, *_) -> None:
+                self.close()
+
+            def start(self) -> None: ...
+
+            def stop(self) -> None: ...
+
+            def write(self, audio: bytes) -> None:
+                self.escrito.extend(audio)
+
+            def close(self) -> None:
+                som.abertos -= 1
+
+        self.InputStream = self.RawOutputStream = Stream
+
+    def _terminate(self) -> None:
+        assert self.abertos == 0, "refazer a lista com um stream aberto derruba o processo"
+
+    def _initialize(self) -> None:
+        self.varreduras += 1
+        self.listada = self.plugada
+
+
+@pytest.fixture
+def som(monkeypatch) -> SomFalso:
+    falso = SomFalso()
+    monkeypatch.setitem(sys.modules, "sounddevice", falso)
+    novas = placasMod.Placas()
+    for modulo in (placasMod, micMod, voskMod, playerMod):
+        monkeypatch.setattr(modulo, "placas", novas)
+    monkeypatch.setattr(placasMod, "retrato", lambda: ("com placa" if falso.plugada else "sem",))
+    return falso
+
+
+def voskComRelogio(monkeypatch, aoEsperar) -> tuple[VoskEars, list[float]]:
+    """Um ouvido cujo relógio não corre: cada espera só é anotada."""
+    vosk = types.ModuleType("vosk")
+    vosk.KaldiRecognizer = lambda modelo, taxa: types.SimpleNamespace(  # type: ignore[attr-defined]
+        AcceptWaveform=lambda bloco: False
+    )
+    monkeypatch.setitem(sys.modules, "vosk", vosk)
+    monkeypatch.setattr(voskMod, "SEM_AUDIO_S", 0.0)
+    ouvido = VoskEars(Path("modelo"))
+    ouvido.model = object()  # type: ignore[assignment]
+    esperas: list[float] = []
+
+    def esperar(segundos: float) -> bool:
+        esperas.append(segundos)
+        aoEsperar(ouvido, esperas)
+        return ouvido.fechado.is_set()
+
+    monkeypatch.setattr(ouvido.fechado, "wait", esperar)
+    return ouvido, esperas
+
+
+class TestPlacaQueChegaDepois:
+    def testAEscutaVoltaSozinhaSemEncherOLog(self, som, monkeypatch, caplog) -> None:
+        def aoEsperar(ouvido: VoskEars, esperas: list[float]) -> None:
+            if len(esperas) == 40:
+                som.plugada = True
+            if len(esperas) == 41:
+                ouvido.close()
+
+        ouvido, esperas = voskComRelogio(monkeypatch, aoEsperar)
+        avisos: list[str] = []
+        ouvido.aoFicarSemMicrofone(avisos.append)
+        with caplog.at_level("INFO"):
+            list(ouvido.escutar())
+
+        assert esperas[:6] == [1.0, 2.0, 4.0, 8.0, 15.0, 15.0]
+        assert len(avisos) == 1, "a face avisa uma vez, não a cada tentativa"
+        linhas = [r.getMessage() for r in caplog.records]
+        assert sum("sigo tentando" in linha for linha in linhas) == 2, linhas
+        assert sum("o microfone voltou" in linha for linha in linhas) == 1, linhas
+
+    def testDepoisDeDarCertoAEsperaVoltaAUmSegundo(self, som, monkeypatch) -> None:
+        """C-22: depois de algumas quedas, toda queda custava 15 s."""
+        som.plugada = som.listada = True
+
+        def aoEsperar(ouvido: VoskEars, esperas: list[float]) -> None:
+            if len(esperas) == 6:
+                ouvido.close()
+
+        ouvido, esperas = voskComRelogio(monkeypatch, aoEsperar)
+        list(ouvido.escutar())
+        assert esperas == [1.0] * 6
+
+    def testPlacaQueAbreEMorreNaoZeraAEspera(self, som, monkeypatch) -> None:
+        som.plugada = som.listada = True
+        som.blocosPorAbertura = 0
+
+        def aoEsperar(ouvido: VoskEars, esperas: list[float]) -> None:
+            if len(esperas) == 5:
+                ouvido.close()
+
+        ouvido, esperas = voskComRelogio(monkeypatch, aoEsperar)
+        list(ouvido.escutar())
+        assert esperas == [1.0, 2.0, 4.0, 8.0, 15.0]
+
+    def testOMicrofoneDoWhisperTambemInsiste(self, som, monkeypatch) -> None:
+        mic = Microfone(limiar=0.02)
+        esperas: list[float] = []
+
+        def dormir(segundos: float) -> None:
+            esperas.append(segundos)
+            som.plugada = len(esperas) >= 3
+            if len(esperas) == 4:
+                mic.fechar()
+
+        monkeypatch.setattr(micMod, "time", types.SimpleNamespace(sleep=dormir, monotonic=relogio))
+        monkeypatch.setattr(micMod, "SEM_AUDIO_S", 0.0)
+        assert list(mic.frases()) == []
+        assert esperas == [1.0, 2.0, 4.0, 1.0]
+
+    def testAVozVoltaNaFalaSeguinte(self, som) -> None:
+        sink = SoundDeviceSink(None, resolver=lambda: 7)
+        for _ in range(5):
+            with pytest.raises(SpeechError):
+                sink.start(FORMATO)
+
+        som.plugada = True
+        sink.start(FORMATO)
+        sink.write(b"\x01\x02")
+        assert bytes(som.ultimo.escrito) == b"\x01\x02"
+        assert sink.device == 7, "o índice da placa é da lista antiga"
+
+    def testAEscutaNaoRefazAListaComAVozTocando(self, som) -> None:
+        som.plugada = som.listada = True
+        sink = SoundDeviceSink()
+        playerMod.placas.soltarVoz = sink.soltar
+        sink.start(FORMATO)
+        with sink.tocando:  # no meio de um `write`
+            assert not playerMod.placas.refazer()
+
+        assert playerMod.placas.refazer(), "calada, ela solta a placa"
+        sink.write(b"\x01\x02")
+        assert bytes(som.ultimo.escrito) == b"\x01\x02", "e a reabre sozinha ao falar"
+
+    def testSemMudancaNaoFicaRefazendoALista(self, som, monkeypatch) -> None:
+        agora = [1000.0]
+        monkeypatch.setattr(placasMod, "time", types.SimpleNamespace(monotonic=lambda: agora[0]))
+        for _ in range(240):  # uma hora de tentativas a cada 15 s
+            playerMod.placas.refazer()
+            agora[0] += 15.0
+        assert som.varreduras < 20
+
+
+class TestAVozMudaNaoEncheOLog:
+    def testAMesmaFalhaApareceUmaVez(self, makeSpeaker, sink, monkeypatch, caplog) -> None:
+        def semPlaca(formato: AudioFormat) -> None:
+            raise SpeechError("nao foi possivel abrir o dispositivo de audio")
+
+        speaker = makeSpeaker()
+        with caplog.at_level("INFO"):
+            with monkeypatch.context() as m:
+                m.setattr(sink, "start", semPlaca)
+                for _ in range(4):
+                    speaker.say("oi")
+                    assert speaker.waitUntilIdle(5)
+            speaker.say("oi")
+            assert speaker.waitUntilIdle(5)
+        linhas = [r.getMessage() for r in caplog.records]
+        assert sum("falha ao falar" in linha for linha in linhas) == 1
+        assert sum("a voz voltou" in linha for linha in linhas) == 1

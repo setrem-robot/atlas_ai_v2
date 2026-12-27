@@ -46,6 +46,7 @@ arranque, a partir do próprio ambiente.
 from __future__ import annotations
 
 import contextlib
+import logging
 import queue
 import time
 from collections import deque
@@ -55,6 +56,7 @@ import numpy as np
 
 from roboteye.hearing.base import HearingError
 from roboteye.loggingSetup import getLogger
+from roboteye.speech.placas import placas
 
 logger = getLogger(__name__)
 
@@ -119,6 +121,42 @@ class CapturaParou(Exception):
 
 #: Nome antigo, de quando só o Whisper passava por aqui.
 capturaParou = CapturaParou
+
+
+class Insistencia:
+    """Quanto esperar entre as tentativas de abrir o microfone, e o que logar.
+
+    O log ganha uma linha quando a escuta cai e outra quando volta. Um robô que
+    fica a noite sem placa tentaria milhares de vezes, e uma linha por tentativa
+    esconderia todo o resto.
+    """
+
+    def __init__(self) -> None:
+        self.espera = ESPERA_INICIAL_S
+        self.caida = False
+        #: Escrito pela thread do áudio: chegou som nesta abertura. Abrir não
+        #: basta como prova, porque uma placa ruim abre e não entrega nada.
+        self.chegouAudio = False
+
+    def caiu(self, motivo: str, *, erro: Exception | None = None) -> float:
+        """Anota uma falha e devolve quanto esperar antes da próxima tentativa."""
+        self.conferir()
+        self.chegouAudio = False
+        nivel = logging.DEBUG if self.caida else logging.WARNING
+        logger.log(nivel, "sem microfone (%s); sigo tentando", motivo, exc_info=erro)
+        self.caida = True
+        espera = self.espera
+        self.espera = min(espera * 2.0, ESPERA_MAXIMA_S)
+        return espera
+
+    def conferir(self) -> None:
+        """Se o som voltou a chegar, a próxima queda recomeça da espera curta."""
+        if not self.chegouAudio:
+            return
+        self.espera = ESPERA_INICIAL_S
+        if self.caida:
+            self.caida = False
+            logger.info("o microfone voltou")
 
 
 def negociarTaxa(sd, device: str | int | None, *, bloco: int = BLOCO) -> tuple[int, int]:
@@ -215,8 +253,15 @@ class Microfone:
         silencioS: float = 0.8,
         minimoS: float = 0.4,
         maximoS: float = 10.0,
+        resolver: Callable[[], str | int | None] | None = None,
     ) -> None:
         self.device = device
+        #: Procura o microfone de novo quando a lista de placas muda.
+        self.resolver = resolver
+        self.geracao = placas.geracao
+        self.insistencia = Insistencia()
+        #: Avisado uma vez, se o robô ligou sem microfone.
+        self.callbackSemMicrofone: Callable[[str], None] | None = None
         #: Acima disto conta como fala. None faz medir a sala no arranque.
         self.limiar = limiar if limiar is not None else 0.0
         self.calibrar = limiar is None
@@ -270,24 +315,22 @@ class Microfone:
         except (ImportError, OSError) as exc:
             raise HearingError(f"microfone indisponivel: {exc}") from exc
 
-        espera = ESPERA_INICIAL_S
         primeira = True
         while not self.fechado:
             try:
                 yield from self.umaCaptura(sd)
                 return  # saiu limpo: alguém chamou `fechar()`
             except capturaParou as motivo:
-                logger.warning("o microfone parou de entregar audio (%s); reabrindo", motivo)
-            except HearingError:
-                # Nenhuma taxa serve: reabrir não vai mudar isso. Sobe para
-                # quem chamou, que já sabe anunciar "escuta indisponivel".
-                if primeira:
-                    raise
-                logger.warning("o microfone sumiu e nao voltou; tentando de novo")
-            except Exception:
-                logger.exception("falha inesperada na captura; reabrindo")
-            finally:
-                primeira = False
+                espera = self.insistencia.caiu(f"parou de entregar audio: {motivo}")
+            except HearingError as exc:
+                # A placa pode chegar depois: o robô liga sem ela e alguém a
+                # pluga. Desistir aqui o deixava surdo até reiniciar.
+                espera = self.insistencia.caiu(str(exc))
+                if primeira and self.callbackSemMicrofone is not None:
+                    self.callbackSemMicrofone(str(exc))
+            except Exception as exc:
+                espera = self.insistencia.caiu("falha inesperada na captura", erro=exc)
+            primeira = False
 
             if self.fechado:
                 return
@@ -295,7 +338,7 @@ class Microfone:
             # um pedaço de frase velha no começo da próxima.
             self.descartarPendentes()
             time.sleep(espera)
-            espera = min(espera * 2.0, ESPERA_MAXIMA_S)
+            placas.refazer()
 
     def descartarPendentes(self) -> None:
         with contextlib.suppress(queue.Empty):
@@ -308,6 +351,7 @@ class Microfone:
         def receber(entrada, quadros, tempo, status) -> None:
             if status:
                 logger.debug("microfone reclamou: %s", status)
+            self.insistencia.chegouAudio = True
             # Enquanto a Atlas fala, tudo o que chega é a própria voz dela.
             if self.pausado:
                 return
@@ -317,7 +361,14 @@ class Microfone:
             with contextlib.suppress(queue.Full):
                 self.blocos.put_nowait(self.filtro.aplicar(bloco))
 
-        taxa, fator = negociarTaxa(sd, self.device)
+        with placas.usando():
+            if self.resolver is not None and self.geracao != placas.geracao:
+                self.geracao = placas.geracao
+                self.device = self.resolver()
+            taxa, fator = negociarTaxa(sd, self.device)
+            yield from self.gravar(sd, taxa, fator, receber)
+
+    def gravar(self, sd, taxa: int, fator: int, receber: Callable) -> Iterator[np.ndarray]:
         with sd.InputStream(
             samplerate=taxa,
             blocksize=BLOCO * fator,
@@ -426,6 +477,7 @@ class Microfone:
                     raise capturaParou(f"nada ha {SEM_AUDIO_S:.0f}s") from None
                 continue
             ultimoBloco = time.monotonic()
+            self.insistencia.conferir()
             if bloco is None:
                 break
 

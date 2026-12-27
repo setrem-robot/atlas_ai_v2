@@ -7,6 +7,7 @@ continua animando a 60 FPS sem engasgar.
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 import time
@@ -214,6 +215,8 @@ class Speaker:
         #: do estado, lido so pela thread do locutor.
         self.pronto: tuple[Utterance, list[SpeechChunk] | None] | None = None
         self.adiantando: threading.Thread | None = None
+        #: O ultimo erro logado. Sem placa de som, cada frase falha igual.
+        self.ultimaFalha = ""
 
     # -- ciclo de vida -----------------------------------------------------
     def start(self) -> None:
@@ -352,7 +355,7 @@ class Speaker:
                 try:
                     self.speak(lote, chunks)
                 except SpeechError as exc:
-                    logger.error("falha ao falar: %s", exc)
+                    self.anotarFalha(exc)
                     self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
                 except Exception as exc:
                     # O adiantamento falhou e a frase foi sintetizada aqui de
@@ -388,7 +391,7 @@ class Speaker:
                     continue
                 self.speak(self.batch(item))
             except SpeechError as exc:
-                logger.error("falha ao falar: %s", exc)
+                self.anotarFalha(exc)
                 self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
             except Exception as exc:
                 logger.exception("erro inesperado no locutor")
@@ -399,6 +402,12 @@ class Speaker:
         self.setSpeaking(False)
         self.idle.set()
         logger.debug("locutor encerrado")
+
+    def anotarFalha(self, exc: SpeechError) -> None:
+        """Poe a falha no log uma vez so, ate ela mudar ou a voz voltar."""
+        nivel = logging.DEBUG if str(exc) == self.ultimaFalha else logging.ERROR
+        logger.log(nivel, "falha ao falar: %s", exc)
+        self.ultimaFalha = str(exc)
 
     def anunciarSilencioSeAcabou(self) -> None:
         """Marca o locutor como ocioso, se nao sobrou nada por dizer.
@@ -611,6 +620,9 @@ class Speaker:
             if self.envelope is not None:
                 self.envelope.feed(chunk.audio, chunk.format)
             self.sink.write(chunk.audio)
+            if self.ultimaFalha:
+                self.ultimaFalha = ""
+                logger.info("a voz voltou")
 
     def tocarSinal(self, chunks: tuple[SpeechChunk, ...]) -> None:
         """Toca um som pronto, sem anunciar fala.

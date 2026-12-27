@@ -339,9 +339,17 @@ class TestATaxaDaPlaca:
             sys.modules, "vosk", types.SimpleNamespace(KaldiRecognizer=lambda *a: None)
         )
         ears = ouvido()
+        avisos: list[str] = []
 
-        with pytest.raises(HearingError, match="nenhuma taxa util"):
-            list(ears.escutar())
+        def avisar(motivo: str) -> None:
+            avisos.append(motivo)
+            ears.close()  # sem isto ele seguiria tentando, que é o certo no robô
+
+        ears.aoFicarSemMicrofone(avisar)
+        list(ears.escutar())
+
+        assert len(avisos) == 1
+        assert "nenhuma taxa util" in avisos[0]
 
 
 class TestOModeloAusente:

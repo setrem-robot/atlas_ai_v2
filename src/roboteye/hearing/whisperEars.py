@@ -46,17 +46,22 @@ class WhisperEars:
         cpuThreads: int = 3,
         modelDir: str | None = None,
         limiar: float | None = None,
+        resolver: Callable[[], str | int | None] | None = None,
     ) -> None:
         self.nomeModelo = modelo
         self.idioma = idioma
         self.cpuThreads = cpuThreads
         self.modelDir = modelDir
         self.modelo = None
-        self.microfone = Microfone(device=device, limiar=limiar)
+        self.microfone = Microfone(device=device, limiar=limiar, resolver=resolver)
 
     def aoFecharFrase(self, callback: Callable[[], None] | None) -> None:
         """Repassa ao microfone quem avisar quando uma frase fecha."""
         self.microfone.aoFecharFrase(callback)
+
+    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
+        """Registra quem avisar, uma vez, se o robo ligou sem microfone."""
+        self.microfone.callbackSemMicrofone = callback
 
     # -- ciclo de vida -----------------------------------------------------
     def warmUp(self) -> None:
