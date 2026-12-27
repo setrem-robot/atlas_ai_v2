@@ -250,7 +250,7 @@ def configPage(settings: Settings, app: Any = None):
             conversa=conversaDo(app),
             # O atualizador pergunta isto antes de reiniciar o robo: ninguem quer
             # a face sumindo no meio de uma frase.
-            ocupado=app.assistant.isBusy,
+            ocupado=lambda: noMeioDeUmaResposta(app),
         )
     server = ConfigServer(config)
     try:
@@ -265,6 +265,11 @@ def configPage(settings: Settings, app: Any = None):
         yield server
     finally:
         server.stop()
+
+
+def noMeioDeUmaResposta(app: Any) -> bool:
+    """Se ela pensa, fala ou tem frase na fila: reiniciar agora cortaria isso."""
+    return app.assistant.isBusy or not app.speaker.waitUntilIdle(0)
 
 
 def conversaDo(app: Any):
