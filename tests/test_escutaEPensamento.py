@@ -61,7 +61,16 @@ class OuvidoFalso:
 
 
 class LocutorFalso:
+    calado = True
+    fimsDeTurno = 0
+
     def sinalizar(self, chunks) -> None: ...
+
+    def waitUntilIdle(self, timeout: float | None = None) -> bool:
+        return self.calado
+
+    def endTurn(self) -> None:
+        self.fimsDeTurno += 1
 
 
 @pytest.fixture
@@ -124,6 +133,24 @@ class TestONuncaFicarSurdo:
 
         bus.publish(ErrorOccurred(message="o modelo demorou demais", source="llm"))
 
+        assert not app.ears.pausado
+
+    def testFalhaComFalaNaFilaEsperaElaTerminar(self, app, bus: EventBus) -> None:
+        """O modelo caiu com duas frases já na fila da voz.
+
+        Abrir o microfone na hora a fazia se ouvir, e a frase seguinte o
+        fechava de novo — sem fim de turno nenhum para reabri-lo.
+        """
+        app.speaker.calado = False
+        bus.publish(ThinkingStarted())
+        bus.publish(SpeechStarted(text="primeira"))
+
+        bus.publish(ErrorOccurred(message="caiu", source="llm"))
+        assert app.ears.pausado, "abriu o microfone com ela falando"
+        assert app.speaker.fimsDeTurno == 1, "ninguém vai anunciar o fim do turno"
+
+        bus.publish(SpeechStarted(text="segunda"))
+        bus.publish(SpeechFinished())
         assert not app.ears.pausado
 
     def testORelogioDevolveAEscutaMesmoSemEventoNenhum(

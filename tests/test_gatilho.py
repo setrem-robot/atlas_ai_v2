@@ -33,6 +33,53 @@ class TestFalaramComEle:
         assert dirigidoAoRobo("atlas", "atlas") == "atlas"
 
 
+class TestCortesiaComONomeNoFim:
+    @pytest.mark.parametrize(
+        ("ouvido", "esperado"),
+        [
+            ("obrigado atlas", "obrigado"),
+            ("Muito obrigada, Atlas!", "Muito obrigada"),
+            ("tchau atlas", "tchau"),
+            ("me desculpa atlas", "me desculpa"),
+            ("bom dia, Atlas", "bom dia"),
+            ("até amanhã atlas", "até amanhã"),
+        ],
+    )
+    def testERespondida(self, ouvido: str, esperado: str) -> None:
+        """IA-15: viravam só "me chamaram", e ela respondia "Oi?"."""
+        assert dirigidoAoRobo(ouvido, "atlas", conversa=Conversa(), agora=0.0) == esperado
+
+    @pytest.mark.parametrize(
+        "ouvido",
+        [
+            "oi atlas",
+            "ei atlas",
+            "o nome do robô é atlas",
+            "ele disse obrigado para o atlas",
+            "bom dia pessoal esse aqui é o atlas",
+            "obrigado",
+            "bom dia",
+        ],
+    )
+    def testOQueNaoECortesiaComElaNaoDispara(self, ouvido: str) -> None:
+        assert dirigidoAoRobo(ouvido, "atlas", conversa=Conversa(), agora=0.0) is None
+
+
+class TestCorteDaPergunta:
+    @pytest.mark.parametrize(
+        ("ouvido", "esperado"),
+        [
+            ("atlas perguntaram quem é você", "perguntaram quem é você"),
+            ("atlas digamos que chova", "digamos que chova"),
+            ("atlas por favor me diga as horas", "as horas"),
+            ("o guarda-chuva é dela atlas que horas são", "que horas são"),
+            ("atlas,que horas são", "que horas são"),
+        ],
+    )
+    def testNaoCortaNoMeioDaPalavra(self, ouvido: str, esperado: str) -> None:
+        assert dirigidoAoRobo(ouvido, "atlas") == esperado
+
+
 class TestNaoEraComEle:
     def testConversaAlheiaEIgnorada(self) -> None:
         assert dirigidoAoRobo("quantos alunos tem o curso", "atlas") is None
@@ -108,4 +155,10 @@ class TestPareceRuido:
         from roboteye.hearing.gatilho import pareceRuido
 
         for fala in ("olá", "Obrigado", "não", "quanto é um mais cinco", "que horas são"):
+            assert not pareceRuido(fala), fala
+
+    def testPalavraComRespostaProntaPassa(self) -> None:
+        from roboteye.hearing.gatilho import pareceRuido
+
+        for fala in ("desculpa", "idiota", "piada", "kkkk", "ajuda", "horas"):
             assert not pareceRuido(fala), fala

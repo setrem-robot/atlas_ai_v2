@@ -20,6 +20,7 @@ set -uo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${REPO_DIR}/.venv"
 SERVICO="roboteye"
+PONTE="roboteye-ble"
 
 BRANCH="${ROBOTEYE_UPDATE_BRANCH:-producao}"
 FORCAR=false
@@ -29,7 +30,10 @@ ESPERAR_OCIOSO=true
 #: Uma resposta longa com voz de rede leva uns 20 s; o dobro disso é folga.
 ESPERA_OCIOSO_S=45
 #: Quanto dar ao robô para voltar de pé antes de considerar a atualização ruim.
-ESPERA_SAUDE_S=60
+ESPERA_SAUDE_S=90
+#: Por quanto tempo seguido ele precisa ficar de pé para valer. Folga sobre o
+#: arranque: carregar a voz vem antes de abrir a tela.
+FIRME_S=21
 
 log() { echo "[atualizar] $*"; }
 fail() { echo "[atualizar] ERRO: $*" >&2; exit 1; }
@@ -96,7 +100,22 @@ if [[ "${buscou}" == false ]]; then
     exit 0
 fi
 
-ATUAL="$(como_dono git rev-parse HEAD)"
+# Fica aqui enquanto uma atualização está no meio, com o commit de antes dela. Se
+# a luz cair durante o `pip`, o HEAD já é o publicado: sem este arquivo a próxima
+# execução dizia "já estamos na versão publicada", com as dependências pela metade.
+EM_CURSO="${REPO_DIR}/.git/atualizacao-em-curso"
+# O commit que subiu e não ficou de pé. Sem lembrar dele, cada arranque tentava a
+# mesma versão ruim de novo, derrubando a face por um minuto.
+RECUSADA="${REPO_DIR}/.git/atualizacao-recusada"
+
+RETOMANDO=false
+if [[ -s "${EM_CURSO}" ]]; then
+    RETOMANDO=true
+    ATUAL="$(cat "${EM_CURSO}")"
+    log "a última atualização parou no meio; refazendo a partir de ${ATUAL:0:8}"
+else
+    ATUAL="$(como_dono git rev-parse HEAD)"
+fi
 PUBLICADO="$(como_dono git rev-parse "origin/${BRANCH}")"
 
 # Dois vazios são iguais, e foi assim que a primeira versão deste script
@@ -106,8 +125,18 @@ if [[ -z "${ATUAL}" || -z "${PUBLICADO}" ]]; then
     fail "não consegui ler os commits (o git falhou; rode com --help e veja o log acima)"
 fi
 
-if [[ "${ATUAL}" == "${PUBLICADO}" ]] && [[ "${FORCAR}" == false ]]; then
+if [[ "${ATUAL}" == "${PUBLICADO}" && "${FORCAR}" == false && "${RETOMANDO}" == false ]]; then
     log "já estamos na versão publicada ($(como_dono git log -1 --format=%s | cut -c1-60))"
+    exit 0
+fi
+
+JA_RECUSADA=false
+if [[ "$(cat "${RECUSADA}" 2>/dev/null)" == "${PUBLICADO}" && "${FORCAR}" == false ]]; then
+    JA_RECUSADA=true
+fi
+if [[ "${JA_RECUSADA}" == true && "${RETOMANDO}" == false ]]; then
+    log "a versão publicada (${PUBLICADO:0:8}) já não subiu neste robô; esperando a próxima"
+    log "para tentar de novo assim mesmo: ./scripts/atualizar.sh --forcar"
     exit 0
 fi
 
@@ -150,9 +179,12 @@ aplicar() {
     como_dono git reset --hard --quiet "${alvo}" || return 1
 
     # Só reinstala quando as dependências mudaram: `pip install -e` num Pi custa
-    # minutos, e a maior parte das atualizações não mexe no pyproject.
-    if ! como_dono git diff --quiet "${ATUAL}" "${alvo}" -- pyproject.toml 2>/dev/null; then
-        log "as dependências mudaram; reinstalando (isso demora)"
+    # minutos, e a maior parte das atualizações não mexe no pyproject. Compara as
+    # duas versões em jogo, e não o alvo: na volta o alvo é a própria ATUAL, e ela
+    # ficaria no ar com as dependências da versão que falhou.
+    if [[ "${FORCAR}" == true || "${RETOMANDO}" == true ]] ||
+        ! como_dono git diff --quiet "${ATUAL}" "${PUBLICADO}" -- pyproject.toml 2>/dev/null; then
+        log "reinstalando as dependências (isso demora)"
         # Os extras precisam bater com o que este robô usa. Reinstalar sem o
         # `stt` num robô que escuta deixaria o microfone mudo na primeira
         # atualização que mexesse no pyproject — sem erro nenhum até alguém
@@ -161,42 +193,63 @@ aplicar() {
         if grep -qE '^ROBOTEYE_HEARING_ENABLED=(true|1|yes|on)' "${REPO_DIR}/.env" 2>/dev/null; then
             extras="${extras},stt"
         fi
+        if systemctl cat "${PONTE}" >/dev/null 2>&1; then
+            extras="${extras},ble"
+        fi
         como_dono "${VENV_DIR}/bin/pip" install --quiet -e "${REPO_DIR}[${extras}]" || return 1
     fi
 
     systemctl restart "${SERVICO}" || return 1
+    # A ponte do Bluetooth é outro processo: sem reiniciar, ela seguia com o
+    # código antigo até o próximo boot. `try-` só mexe nela se já estiver rodando.
+    systemctl try-restart "${PONTE}" 2>/dev/null || log "a ponte bluetooth não reiniciou"
 }
 
 # --- 4. o robô voltou de pé? ------------------------------------------------
-# Não basta o systemd dizer "active": o processo sobe, a face pode morrer no
-# `set_mode` e o serviço passa a reiniciar em laço. A página respondendo prova
-# que o processo passou do arranque e está atendendo.
+# Não basta o systemd dizer "active", nem a página responder: ela sobe antes da
+# face, e a face pode morrer logo depois no `set_mode`, com o serviço reiniciando
+# em laço. O que prova é o MESMO processo de pé e atendendo por um tempo seguido.
 saudavel() {
-    local porta esperou=0
+    local porta pagina=true esperou=0 firme=0 pid anterior=""
     porta="$(grep -sE '^ROBOTEYE_WEB_PORT=' "${REPO_DIR}/.env" | cut -d= -f2- | tr -d '[:space:]')"
+    # Com a página desligada ela nunca responde, e toda atualização era desfeita.
+    if grep -qsiE '^ROBOTEYE_WEB_ENABLED=(false|0|no|off)' "${REPO_DIR}/.env"; then
+        pagina=false
+    fi
     while (( esperou < ESPERA_SAUDE_S )); do
         sleep 3
         esperou=$(( esperou + 3 ))
-        systemctl is-active --quiet "${SERVICO}" || continue
-        if curl -s --max-time 3 -o /dev/null "http://127.0.0.1:${porta:-8080}/"; then
-            # Um restart em laço também passa por "active" entre as tentativas;
-            # duas provas seguidas, com folga, separam isso de um robô de pé.
-            sleep 5
-            systemctl is-active --quiet "${SERVICO}" && return 0
+        pid="$(systemctl show -p MainPID --value "${SERVICO}")"
+        if systemctl is-active --quiet "${SERVICO}" && [[ "${pid}" == "${anterior}" ]] &&
+            { [[ "${pagina}" == false ]] ||
+                curl -s --max-time 3 -o /dev/null "http://127.0.0.1:${porta:-8080}/"; }; then
+            firme=$(( firme + 3 ))
+            (( firme >= FIRME_S )) && return 0
+        else
+            firme=0
         fi
+        anterior="${pid}"
     done
     return 1
 }
 
 log "aplicando..."
-if aplicar "${PUBLICADO}" && saudavel; then
-    log "no ar: $(como_dono git log -1 --format='%h %s' | cut -c1-70)"
-    exit 0
+echo "${ATUAL}" > "${EM_CURSO}"
+# Já recusada e no meio: a luz caiu durante a volta. Falta só terminar de voltar.
+if [[ "${JA_RECUSADA}" == false ]] && aplicar "${PUBLICADO}"; then
+    if saudavel; then
+        rm -f "${EM_CURSO}" "${RECUSADA}"
+        log "no ar: $(como_dono git log -1 --format='%h %s' | cut -c1-70)"
+        exit 0
+    fi
+    # Só aqui: um `pip` que falhou por falta de rede merece outra chance.
+    echo "${PUBLICADO}" > "${RECUSADA}"
 fi
 
 # --- 5. deu errado: voltar para o que funcionava ----------------------------
 log "a versão nova não subiu; voltando para ${ATUAL:0:8}"
 if aplicar "${ATUAL}" && saudavel; then
+    rm -f "${EM_CURSO}"
     log "de volta na versão anterior, e de pé"
 else
     log "a versão anterior TAMBÉM não subiu — precisa de gente aqui"

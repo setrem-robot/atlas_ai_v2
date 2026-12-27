@@ -295,7 +295,7 @@ def mouthField(mouth: MouthShape, geometry: MouthGeometry) -> np.ndarray:
     centerY = mouth.curve * MOUTH_CURVE_DEPTH * (1.0 - u * u)
 
     if mouth.teeth > 1e-3 and mouth.openness > 1e-3:
-        return toothedMaw(x, y, u, centerY, mouth)
+        return toothedMaw(x, y, halfLength, u, centerY, mouth)
 
     opening = mouth.openness * MOUTH_OPEN_GAIN * (1.0 - u * u) ** MOUTH_OPEN_PROFILE
     middle = centerY + opening * MOUTH_JAW
@@ -320,7 +320,12 @@ def mouthField(mouth: MouthShape, geometry: MouthGeometry) -> np.ndarray:
 
 
 def toothedMaw(
-    x: np.ndarray, y: np.ndarray, u: np.ndarray, centerY: np.ndarray, mouth: MouthShape
+    x: np.ndarray,
+    y: np.ndarray,
+    halfLength: float,
+    u: np.ndarray,
+    centerY: np.ndarray,
+    mouth: MouthShape,
 ) -> np.ndarray:
     """O maw de monstro: uma boca escancarada com dentes triangulares que encaixam.
 
@@ -343,11 +348,11 @@ def toothedMaw(
     topEdge = centerY - reach + triUp * depth
     bottomEdge = centerY + reach - triDown * depth
 
-    gap = bottomEdge - topEdge
-    inside = np.minimum(y - topEdge, bottomEdge - y)
-    # Onde ha abertura, a distancia (com sinal) ate a borda mais proxima; onde os
-    # dentes se encontram, fora da boca.
-    return np.where(gap > 0.0, -inside, np.abs(y - centerY)).astype(np.float32)
+    # A distancia (com sinal) ate a borda mais proxima. Onde os dentes se cruzam
+    # as duas bordas trocam de lado e ela ja sai positiva, ou seja, fora da boca;
+    # medir ali ate a linha central desenhava um risco saindo de cada ponta.
+    outside = np.maximum(topEdge - y, y - bottomEdge)
+    return np.maximum(outside, np.abs(x) - halfLength).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------

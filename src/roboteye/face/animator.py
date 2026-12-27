@@ -141,7 +141,11 @@ SPEECH_HEIGHT = 0.025
 SPEECH_WIDTH = 0.012
 SPEECH_LIFT = 3.0
 SPEECH_ONSET_POP = 1.075
+#: Subida e volta do salto. Sem a subida o olho crescia 20 px num quadro so.
+SPEECH_ONSET_RISE = 0.12
 SPEECH_ONSET_DURATION = 0.3
+#: Com que rapidez o pulso da voz entra no olho e sai dele nas pontas da fala.
+SPEECH_BLEND_RATE = 14.0
 
 # --- pensar ------------------------------------------------------------------
 THINKING_LOOK_UP = -78.0
@@ -157,6 +161,9 @@ LAUGH_DURATION = 2.0
 DIZZY_FREQUENCY = 2.1
 DIZZY_AMPLITUDE = 26.0
 DIZZY_DURATION = 2.6
+
+#: Com que rapidez uma sacudida entra e sai.
+SHAKE_BLEND_RATE = 14.0
 
 # --- furia (o tremor de quem esta "maluco de brabo") -------------------------
 #: Vibracao rapida e curta dos olhos no modo RAGE. Rapida o bastante para ler
@@ -345,6 +352,9 @@ class EyeAnimator:
         self.restMood = Expression.NEUTRAL
         self.activityAtual: Expression | None = None
         self.sleeping = False
+        #: Quanto da vida (deriva, respiracao, olhar) chega ao rosto: 1 acordada,
+        #: 0 dormindo. Cortada de uma vez, a boca saltava ate 57 px ao dormir.
+        self.presenca = Tween(1.0, easing.easeInOutCubic)
 
         # -- transicao de forma ---------------------------------------------
         self.leftFrom = presetFor(Expression.NEUTRAL)
@@ -385,6 +395,9 @@ class EyeAnimator:
         self.speechLevel: float | None = None
         #: A mesma amplitude depois de suavizada, que e a que move o olho.
         self.speechSmoothed = 0.0
+        #: O ultimo pulso da voz, e quanto dele vale: some aos poucos no fim.
+        self.speechEnvelope = 0.0
+        self.speechWeight = 0.0
         #: Mola da boca (abertura de 0 a ~1 e velocidade), o "calor" da frase e a
         #: vogal corrente; ver `mouthSpeech`.
         self.mouthOpen = 0.0
@@ -405,6 +418,9 @@ class EyeAnimator:
         #: Sacudida media dos dois olhos neste quadro, para a boca ir junto.
         self.shakeX = 0.0
         self.shakeY = 0.0
+        #: A ultima sacudida de cada olho, e quanto dela vale agora.
+        self.shake = (0.0, 0.0, 0.0, 0.0)
+        self.shakeWeight = 0.0
 
         # -- relogios ----------------------------------------------------------
         self.clock = 0.0
@@ -501,7 +517,11 @@ class EyeAnimator:
         if not self.sleeping:
             return
         self.sleeping = False
-        self.queuedBlinks = WAKE_BLINKS
+        # A primeira piscada vem assim que os olhos abrem; antes, so a fila era
+        # armada, e ela esperava a proxima piscada sorteada, segundos depois.
+        self.blinkClock = 0.0
+        self.nextBlink = MORPH_DURATION
+        self.queuedBlinks = WAKE_BLINKS - 1
         self.retarget(MORPH_DURATION)
 
     def toggleSleep(self) -> None:
@@ -542,12 +562,25 @@ class EyeAnimator:
         self.updateGaze(dt)
         self.updateBlink(dt)
 
+        presenca = 0.0 if self.sleeping else 1.0
+        if self.presenca.target != presenca:
+            self.presenca.to(presenca, SLEEP_DURATION)
+        self.presenca.update(dt)
+
         self.morph.update(dt)
         self.speechPop.update(dt)
+        if self.speechPop.done and self.speechPop.target != 1.0:
+            self.speechPop.to(1.0, SPEECH_ONSET_DURATION, easing.easeOutBack)
 
         # A amplitude da voz e medida uma vez por quadro: o olho e a boca pulsam
         # com ela juntos. Medir duas vezes adiantaria o suavizador em dobro.
-        envelope = self.speechDrive(dt) if self.activityAtual is Expression.SPEAKING else 0.0
+        falando = self.activityAtual is Expression.SPEAKING
+        if falando:
+            self.speechEnvelope = self.speechDrive(dt)
+        self.speechWeight = easing.approach(
+            self.speechWeight, 1.0 if falando else 0.0, dt, SPEECH_BLEND_RATE
+        )
+        envelope = self.speechEnvelope * self.speechWeight
         hearing = self.hearingDrive(dt)
 
         left = self.leftFrom.lerp(self.leftTo, self.morph.value)
@@ -593,8 +626,7 @@ class EyeAnimator:
         width = 1.0
         lift = breath * BREATH_DRIFT
 
-        if not self.sleeping:
-            height *= 1.0 + breath * BREATH_HEIGHT
+        height *= 1.0 + breath * BREATH_HEIGHT * self.presenca.value
 
         # -- piscar: a palpebra desce, o olho nao encolhe --------------------
         if blink > 0.001:
@@ -604,11 +636,9 @@ class EyeAnimator:
             lift += blink * BLINK_DIP
 
         # -- falar: o olho pulsa junto com a voz ------------------------------
-        if self.activityAtual is Expression.SPEAKING:
-            envelope = speechEnvelope
-            height *= 1.0 + envelope * SPEECH_HEIGHT
-            width *= 1.0 - envelope * SPEECH_WIDTH
-            lift -= envelope * SPEECH_LIFT
+        height *= 1.0 + speechEnvelope * SPEECH_HEIGHT
+        width *= 1.0 - speechEnvelope * SPEECH_WIDTH
+        lift -= speechEnvelope * SPEECH_LIFT
 
         # -- ouvir: o olho cresce um tico com a voz de quem fala --------------
         if hearing > 0.0:
@@ -638,7 +668,7 @@ class EyeAnimator:
         left, right = self.applyCuriosity(left, right, gazeX)
 
         # -- sacudidas passageiras -------------------------------------------
-        left, right = self.applyShake(left, right)
+        left, right = self.applyShake(left, right, dt)
 
         return left, right
 
@@ -661,13 +691,19 @@ class EyeAnimator:
             return left.scaled(height=grow), right.scaled(height=shrink)
         return left.scaled(height=shrink), right.scaled(height=grow)
 
-    def applyShake(self, left: EyeShape, right: EyeShape) -> tuple[EyeShape, EyeShape]:
+    def applyShake(self, left: EyeShape, right: EyeShape, dt: float) -> tuple[EyeShape, EyeShape]:
         """Aplica as sacudidas e guarda a media delas, que a boca herda."""
-        leftX, leftY, rightX, rightY = self.shakeOffsets()
+        sacudida = self.shakeOffsets()
+        ativa = any(sacudida)
+        if ativa:
+            self.shake = sacudida
+        # Cortada no meio, a sacudida some de onde parou em vez de voltar num salto.
+        self.shakeWeight = easing.approach(
+            self.shakeWeight, 1.0 if ativa else 0.0, dt, SHAKE_BLEND_RATE
+        )
+        leftX, leftY, rightX, rightY = (valor * self.shakeWeight for valor in self.shake)
         self.shakeX = (leftX + rightX) * 0.5
         self.shakeY = (leftY + rightY) * 0.5
-        if not (leftX or leftY or rightX or rightY):
-            return left, right
         return left.moved(leftX, leftY), right.moved(rightX, rightY)
 
     def shakeOffsets(self) -> tuple[float, float, float, float]:
@@ -676,6 +712,9 @@ class EyeAnimator:
         Riso sacode na vertical; tontura, na horizontal e fora de fase; furia
         treme sem descanso.
         """
+        if self.sleeping:
+            return 0.0, 0.0, 0.0, 0.0
+
         # Falando, so a risada sacode: e ela que esta rindo, e o riso tem de
         # aparecer no corpo junto com o som. As outras ficam para o repouso.
         if self.activityAtual is not None and self.mood is not Expression.LAUGH:
@@ -717,9 +756,6 @@ class EyeAnimator:
         o "pulo" da fala. Boca que desce quando o olho pisca parece puxada por
         um fio.
         """
-        if self.sleeping:
-            return mouth
-
         breath = math.sin(2.0 * math.pi * BREATH_FREQUENCY * self.clock)
         driftX, driftY = self.faceDrift()
         gazeX = (self.gazeX.value + self.microX.value + self.followX) * 0.5
@@ -732,6 +768,9 @@ class EyeAnimator:
             + gazeY * MOUTH_GAZE_FOLLOW
             + self.shakeY * MOUTH_SHAKE_FOLLOW
         )
+        # Dormindo ela fica parada no centro, e vai ate la junto com os olhos.
+        offsetX *= self.presenca.value
+        offsetY *= self.presenca.value
         # Fora da fala a mola ja descansa em zero; nao precisa de um "se".
         drive = self.mouthOpen * MOUTH_MOOD_GAIN.get(self.currentExpression, 1.0)
         rounded = max(0.0, self.vowel)
@@ -818,12 +857,11 @@ class EyeAnimator:
 
     def faceDrift(self) -> tuple[float, float]:
         """Deriva lenta comum a olhos e boca: a face se move como um corpo so."""
-        if self.sleeping:
-            return 0.0, 0.0
         t = self.clock
+        presenca = self.presenca.value
         return (
-            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_X * t) * FACE_DRIFT_X,
-            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_Y * t + 1.3) * FACE_DRIFT_Y,
+            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_X * t) * FACE_DRIFT_X * presenca,
+            math.sin(2.0 * math.pi * FACE_DRIFT_FREQUENCY_Y * t + 1.3) * FACE_DRIFT_Y * presenca,
         )
 
     def updateSwirl(self, dt: float) -> float:
@@ -993,6 +1031,10 @@ class EyeAnimator:
             side = self.rng.choice((-1.0, 1.0)) * self.rng.uniform(0.3, 1.0)
             return LOOK_RANGE * THINKING_SPREAD * side, THINKING_LOOK_UP
 
+        if self.activityAtual is Expression.LISTENING:
+            # Ouvindo, ela nao tira o olho de quem fala; so a microssacada segue.
+            return 0.0, 0.0
+
         if self.activityAtual is Expression.SPEAKING:
             # Falando, ela encara quem ouve, com desvios curtos.
             return LOOK_RANGE * self.rng.uniform(-0.22, 0.22), self.rng.uniform(-12.0, 12.0)
@@ -1013,8 +1055,7 @@ class EyeAnimator:
 
     def beginSpeaking(self) -> None:
         """Um pequeno salto de escala no instante em que a voz comeca."""
-        self.speechPop.snap(SPEECH_ONSET_POP)
-        self.speechPop.to(1.0, SPEECH_ONSET_DURATION, easing.easeOutBack)
+        self.speechPop.to(SPEECH_ONSET_POP, SPEECH_ONSET_RISE, easing.easeOutQuad)
         self.lookAt(0.0, 0.0, 0.18)
         self.gazeClock = 0.0
 

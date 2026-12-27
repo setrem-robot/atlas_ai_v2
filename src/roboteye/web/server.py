@@ -24,6 +24,7 @@ isso.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import secrets
@@ -79,6 +80,15 @@ EDITABLE = (
 )
 
 
+#: Quantos enderecos com erro lembrar. Passou disso, sai um sem bloqueio; se
+#: todos estao bloqueados, o que ia ser solto primeiro.
+MAX_ENDERECOS = 256
+#: Teto de um pedido. A configuracao inteira tem uns 2 KB.
+CORPO_MAXIMO = 64 * 1024
+#: Segundos sem receber nada antes de desistir de um cliente.
+ESPERA_CLIENTE_S = 10
+
+
 @dataclass(frozen=True, slots=True)
 class WebConfig:
     """Como a pagina de configuracao sobe."""
@@ -103,12 +113,15 @@ class Gatekeeper:
     def __init__(self, pin: str) -> None:
         self.pin = pin
         self.lock = threading.Lock()
-        self.failures = 0
-        self.blockedUntil = 0.0
+        #: Erros e fim do bloqueio de cada endereco. Um contador so trancava todo
+        #: mundo quando uma aba esquecida seguia consultando com o PIN antigo.
+        self.erros: dict[str, tuple[int, float]] = {}
 
-    def allows(self, offered: str | None) -> bool:
+    def allows(self, offered: str | None, origem: str = "") -> bool:
         with self.lock:
-            if time.monotonic() < self.blockedUntil:
+            agora = time.monotonic()
+            falhas, bloqueadoAte = self.erros.get(origem, (0, 0.0))
+            if agora < bloqueadoAte:
                 return False
             # Comparacao em tempo constante: um PIN curto comparado com `==`
             # vaza, pelo tempo de resposta, quantos digitos ja estao certos.
@@ -118,16 +131,18 @@ class Gatekeeper:
             # do `try` de quem chama — a requisicao morre sem resposta e o
             # cliente fica esperando. Um PIN nao-ASCII simplesmente nao confere.
             if offered and offered.isascii() and secrets.compare_digest(offered, self.pin):
-                self.failures = 0
+                self.erros.pop(origem, None)
                 return True
 
-            self.failures += 1
-            if self.failures >= MAX_ATTEMPTS:
-                self.failures = 0
-                self.blockedUntil = time.monotonic() + LOCKOUT_SECONDS
+            falhas += 1
+            if falhas >= MAX_ATTEMPTS:
+                falhas, bloqueadoAte = 0, agora + LOCKOUT_SECONDS
                 logger.warning(
                     "PIN errado %d vezes; pausando por %ds", MAX_ATTEMPTS, LOCKOUT_SECONDS
                 )
+            if origem not in self.erros and len(self.erros) >= MAX_ENDERECOS:
+                del self.erros[min(self.erros, key=lambda o: self.erros[o][1])]
+            self.erros[origem] = (falhas, bloqueadoAte)
             return False
 
 
@@ -177,6 +192,9 @@ class ConfigServer:
 def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         serverVersion = "RobotEye"
+        #: Quanto esperar por um cliente que parou de mandar. Sem isto, uma
+        #: conexao aberta e calada prendia uma thread para sempre.
+        timeout = ESPERA_CLIENTE_S
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # O log padrao do http.server escreve em stderr e polui o terminal
@@ -187,6 +205,8 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             corpo = self.body()
+            if corpo is None:
+                return
             if path in {"/", "/index.html"}:
                 self.send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
@@ -208,6 +228,8 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
             # escreveu de verdade (WinError 10053 no Windows; no Linux depende
             # do tamanho do corpo e passa batido quase sempre).
             corpo = self.body()
+            if corpo is None:
+                return
             rotas = {
                 "/api/config": lambda body: save(config, body),
                 "/api/test/llm": testLlm,
@@ -224,7 +246,7 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
 
         # -- apoio -------------------------------------------------------
         def guarded(self, action, corpo: dict[str, Any]) -> None:
-            if not gate.allows(self.headers.get("X-Pin")):
+            if not gate.allows(self.headers.get("X-Pin"), self.client_address[0]):
                 self.json(401, {"erro": "PIN invalido ou tentativas demais"})
                 return
             try:
@@ -233,14 +255,25 @@ def makeHandler(config: WebConfig, gate: Gatekeeper) -> type[BaseHTTPRequestHand
                 logger.exception("falha na pagina de configuracao")
                 self.json(500, {"erro": str(exc)})
 
-        def body(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0:
+        def body(self) -> dict[str, Any] | None:
+            """O JSON recebido, ou None se o tamanho foi recusado (ja respondido).
+
+            E lido antes do PIN (ver `do_POST`), entao o teto e o que impede
+            alguem sem PIN de encher a memoria do robo.
+            """
+            tamanho = self.headers.get("Content-Length") or "0"
+            # O `len` antes: o `int` levanta ValueError acima de 4300 digitos.
+            if not tamanho.isdecimal() or len(tamanho) > 9 or int(tamanho) > CORPO_MAXIMO:
+                self.close_connection = True
+                self.json(413, {"erro": "pedido grande demais ou sem tamanho valido"})
+                return None
+            length = int(tamanho)
+            if length == 0:
                 return {}
             raw = self.rfile.read(length)
             try:
                 data = json.loads(raw)
-            except json.JSONDecodeError:
+            except ValueError:  # JSON torto, ou texto que nao e UTF-8
                 return {}
             return data if isinstance(data, dict) else {}
 
@@ -303,6 +336,7 @@ def robo(config: WebConfig) -> dict[str, Any]:
 UPDATE_UNIT = "roboteye-update.service"
 
 
+@functools.cache  # nao muda com o robo rodando, e a pagina pergunta a cada 3 s
 def atualizacaoInstalada() -> bool:
     """Se ha um robo instalado como servico, com o atualizador junto.
 
@@ -374,16 +408,19 @@ def save(config: WebConfig, body: dict[str, Any]) -> dict[str, Any]:
     if not changes:
         return {"salvo": 0}
 
-    anterior = envfile.read(config.envPath)
-    envfile.update(config.envPath, changes)
+    # Um salvamento por vez, do ler ao conferir: dois ao mesmo tempo desfaziam um
+    # a mudanca do outro.
+    with _SALVAR_LOCK:
+        anterior = envfile.read(config.envPath)
+        envfile.update(config.envPath, changes)
 
-    # Uma configuracao invalida so apareceria no proximo arranque, quando o robo
-    # ja nao teria como avisar. Melhor conferir agora e desfazer.
-    try:
-        validate(config.envPath)
-    except Exception as exc:
-        envfile.update(config.envPath, {c: anterior.get(c, "") for c in changes})
-        raise ValueError(f"configuracao recusada, nada foi mudado: {exc}") from exc
+        # Uma configuracao invalida so apareceria no proximo arranque, quando o
+        # robo ja nao teria como avisar. Melhor conferir agora e desfazer.
+        try:
+            validate(config.envPath)
+        except Exception as exc:
+            envfile.update(config.envPath, {c: anterior.get(c, "") for c in changes})
+            raise ValueError(f"configuracao recusada, nada foi mudado: {exc}") from exc
 
     return {"salvo": len(changes), "reiniciar": True}
 
@@ -391,6 +428,7 @@ def save(config: WebConfig, body: dict[str, Any]) -> dict[str, Any]:
 #: `os.environ` e do processo inteiro, e a validacao precisa mexer nele.
 #: Duas validacoes ao mesmo tempo se atrapalhariam.
 _ENV_LOCK = threading.Lock()
+_SALVAR_LOCK = threading.Lock()
 
 
 def validate(envPath: Path) -> Settings:

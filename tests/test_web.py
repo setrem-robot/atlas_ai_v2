@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 from roboteye.config import ConfigError
 from roboteye.web import ConfigServer, WebConfig, envfile, generatePin
 from roboteye.web.conversa import ConversaWeb
-from roboteye.web.server import validate
+from roboteye.web.server import MAX_ATTEMPTS, MAX_ENDERECOS, Gatekeeper, validate
 
 EXEMPLO = """\
 # Comentario que explica a chave
@@ -89,6 +90,13 @@ class TestEnvFile:
         ]
         assert set(valores) == {"dora"}
 
+    @pytest.mark.parametrize("quebra", ["\n", "\r", "\x0b", "\u2028"])
+    def testQuebraDeLinhaNaoCriaOutraChave(self, env: Path, quebra: str) -> None:
+        """`modelo\\nROBOTEYE_WEB_PIN=1` gravava o PIN por uma chave permitida."""
+        with pytest.raises(ValueError, match="quebra de linha"):
+            envfile.update(env, {"ROBOTEYE_LLM_MODEL": f"m{quebra}ROBOTEYE_WEB_PIN=1"})
+        assert env.read_text(encoding="utf-8") == EXEMPLO
+
     def testEscritaEAtomica(self, env: Path, monkeypatch) -> None:
         """Se a energia cair no meio, sobra o arquivo antigo — não meio arquivo."""
         original = env.read_text(encoding="utf-8")
@@ -159,6 +167,24 @@ class TestServidor:
             assert resposta.status == 200
             assert b"<title>Atlas</title>" in resposta.read()
 
+    def bruto(self, servidor: str, cabecalho: str) -> bytes:
+        """Manda só o cabeçalho e lê o que vier, como um cliente malcomportado."""
+        endereco = ("127.0.0.1", int(servidor.rsplit(":", 1)[1]))
+        with socket.create_connection(endereco, timeout=5) as conexao:
+            conexao.sendall(f"POST /api/config HTTP/1.1\r\n{cabecalho}\r\n\r\n".encode())
+            return conexao.recv(200)
+
+    @pytest.mark.parametrize("tamanho", ["99999999", "-1", "abc", "9" * 5000])
+    def testCorpoGiganteERecusadoSemEsperarPorEle(self, servidor: str, tamanho: str) -> None:
+        """AT-13: sem PIN, um `Content-Length` enorme prendia uma thread e memória."""
+        assert b" 413 " in self.bruto(servidor, f"Content-Length: {tamanho}")
+
+    def testClienteCaladoEDispensado(self, env: Path, monkeypatch) -> None:
+        monkeypatch.setattr("roboteye.web.server.ESPERA_CLIENTE_S", 0.2, raising=False)
+        config = WebConfig(host="127.0.0.1", port=0, pin="123456", envPath=env)
+        with ConfigServer(config) as server:
+            assert self.bruto(f"http://127.0.0.1:{server.port}", "Content-Length: 50") == b""
+
     def testApiExigePin(self, servidor: str) -> None:
         status, _ = self.pedir(servidor, "/api/state", pin="000000")
         assert status == 401
@@ -183,6 +209,20 @@ class TestServidor:
         status, dados = self.pedir(servidor, "/api/config", {"ROBOTEYE_VOICE": "dora"})
         assert status == 200 and dados["salvo"] == 1
         assert envfile.read(env)["ROBOTEYE_VOICE"] == "dora"
+
+    def testEscolherOPadraoDoRoboValeOPadrao(self, servidor: str, env: Path) -> None:
+        """A página manda vazio quando a pessoa escolhe "padrão do robô"."""
+        padrao = validate(env.parent / "outro.env")
+        campos = ("VOICE", "PERSONA", "HEARING_MODEL_SIZE", "FACE_QUALITY", "FACE_FULLSCREEN")
+        status, _ = self.pedir(servidor, "/api/config", {f"ROBOTEYE_{c}": "" for c in campos})
+        assert status == 200
+        agora = validate(env)
+        assert (agora.voice, agora.hearing, agora.face) == (
+            padrao.voice,
+            padrao.hearing,
+            padrao.face,
+        )
+        assert agora.llm.persona == padrao.llm.persona
 
     def testConfiguracaoInvalidaEDesfeita(self, servidor: str, env: Path) -> None:
         """Salvar algo inválido só apareceria no próximo arranque, longe daqui."""
@@ -230,6 +270,25 @@ class TestServidor:
     def testRotaDesconhecida(self, servidor: str) -> None:
         status, _ = self.pedir(servidor, "/api/nao-existe", {})
         assert status == 404
+
+
+def testAbaComPinVelhoNaoTrancaOsOutros() -> None:
+    """Depois de o PIN mudar, uma aba esquecida erra a cada poucos segundos."""
+    porta = Gatekeeper("123456")
+    for _ in range(MAX_ATTEMPTS):
+        assert not porta.allows("000000", "10.0.0.5")
+    assert not porta.allows("123456", "10.0.0.5"), "quem errou demais espera"
+    assert porta.allows("123456", "10.0.0.9"), "outro celular não tem nada com isso"
+
+
+def testMuitosEnderecosComErroNaoSoltamQuemEstaBloqueado() -> None:
+    porta = Gatekeeper("123456")
+    for _ in range(MAX_ATTEMPTS):
+        porta.allows("000000", "10.0.0.5")
+    for n in range(MAX_ENDERECOS * 2):
+        porta.allows("000000", f"10.0.1.{n}")
+    assert not porta.allows("123456", "10.0.0.5")
+    assert len(porta.erros) <= MAX_ENDERECOS
 
 
 def testPinTemSeisDigitos() -> None:

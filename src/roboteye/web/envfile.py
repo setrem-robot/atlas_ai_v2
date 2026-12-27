@@ -78,7 +78,13 @@ def update(path: Path, changes: dict[str, str]) -> None:
 
 
 def quote(value: str) -> str:
-    """Poe aspas so quando o valor precisa delas."""
+    """Poe aspas so quando o valor precisa delas.
+
+    Quebra de linha e recusada: ela criaria outra linha no arquivo, e quem edita
+    uma chave pela pagina passaria a escrever qualquer uma, ate o PIN.
+    """
+    if value.splitlines() not in ([], [value]):
+        raise ValueError("o valor nao pode ter quebra de linha")
     if value == "" or any(c in value for c in " \t\"#'"):
         escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'

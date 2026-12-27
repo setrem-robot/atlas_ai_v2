@@ -20,7 +20,7 @@ PAGE = """<!doctype html>
 <style>
   :root {
     --fundo:#090d14; --cartao:#141b26; --cartao2:#1b2432; --borda:#27313f;
-    --texto:#eaf0f8; --fraco:#9aa8bc; --apagado:#64748b;
+    --texto:#eaf0f8; --fraco:#9aa8bc; --apagado:#7c8ca3;
     --olho:#04c9fd; --olho-suave:#04c9fd1f; --olho-escuro:#04121a;
     --ok:#3ddc84; --erro:#ff6b6b; --aviso:#ffc857;
     --r:16px;
@@ -174,7 +174,7 @@ PAGE = """<!doctype html>
   .medida.bom::before{background:var(--ok)} .medida.alerta::before{background:var(--aviso)}
   .medida .rot { display:block; font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--apagado); font-weight:600; }
   .medida .val { font-size:19px; font-weight:650; font-variant-numeric:tabular-nums; margin-top:2px; }
-  .medida .sub { font-size:11.5px; color:var(--fraco); }
+  .medida .sub { display:block; font-size:11.5px; color:var(--fraco); }
   .medida.alerta .val{color:var(--aviso)} .medida.bom .val{color:var(--ok)}
 
   .controle { display:flex; gap:15px; align-items:center; }
@@ -223,7 +223,7 @@ PAGE = """<!doctype html>
   </section>
 
   <!-- AJUSTES AVANCADOS: recolhido -->
-  <details class="av">
+  <details class="av" id="ajustes">
     <summary>Ajustes avançados</summary>
     <div class="corpo-av">
 
@@ -285,6 +285,7 @@ PAGE = """<!doctype html>
         <legend>Escuta</legend>
         <label for="ROBOTEYE_HEARING_MODEL_SIZE">Reconhecimento de fala</label>
         <select id="ROBOTEYE_HEARING_MODEL_SIZE">
+          <option value="">padrão do robô</option>
           <option value="tiny">rápido (tiny) — ~0,9 s</option>
           <option value="base">preciso (base) — ~1,9 s</option>
           <option value="small">mais preciso (small) — pesado no Pi</option>
@@ -298,11 +299,13 @@ PAGE = """<!doctype html>
         <input id="ROBOTEYE_EYE_COLOR" placeholder="#04C9FD">
         <label for="ROBOTEYE_FACE_QUALITY">Qualidade do desenho</label>
         <select id="ROBOTEYE_FACE_QUALITY">
+          <option value="">padrão do robô</option>
           <option value="auto">auto</option><option value="low">baixa</option>
           <option value="medium">média</option><option value="high">alta</option>
         </select>
         <label for="ROBOTEYE_FACE_FULLSCREEN">Tela cheia</label>
         <select id="ROBOTEYE_FACE_FULLSCREEN">
+          <option value="">padrão do robô</option>
           <option value="true">sim</option><option value="false">não</option>
         </select>
       </fieldset>
@@ -326,6 +329,8 @@ PAGE = """<!doctype html>
 <script>
 let PIN = "";
 let PENSANDO = false;
+const RELOGIOS = [];  // as consultas repetidas, desligadas quando o PIN deixa de valer
+const SALVO = {};  // o que o robo tem gravado, para enviar so o que mudou
 const $ = (id) => document.getElementById(id);
 const CAMPOS = ["ROBOTEYE_OLLAMA_HOST","ROBOTEYE_LLM_MODEL","ROBOTEYE_PERSONA","ROBOTEYE_VOICE",
                 "ROBOTEYE_VOICE_FALLBACK","ROBOTEYE_VOICE_GAIN","ROBOTEYE_HEARING_MODEL_SIZE",
@@ -338,8 +343,17 @@ async function api(rota, corpo) {
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
   });
   const dados = await r.json().catch(() => ({erro: "resposta ilegivel"}));
-  if (!r.ok) throw new Error(dados.erro || ("erro " + r.status));
+  // O PIN mudou (o robo reiniciou): insistir com o velho so bloquearia esta aba.
+  if (r.status === 401) sair(dados.erro);
+  // Algumas rotas respondem 200 com `erro`; quem traz `ok` trata o seu.
+  if (!r.ok || (dados.erro && dados.ok === undefined)) throw new Error(dados.erro || ("erro " + r.status));
   return dados;
+}
+function sair(motivo) {
+  for (const relogio of RELOGIOS.splice(0)) clearInterval(relogio);
+  clearInterval(window._rapido);
+  $("conteudo").hidden = true; $("entrada").hidden = false;
+  mostrar("erroPin", motivo, "ruim");
 }
 function mostrar(id, texto, classe) { const el = $(id); el.textContent = texto; el.className = "aviso " + (classe || "neutro"); }
 
@@ -349,25 +363,25 @@ async function entrar() {
   catch (e) { mostrar("erroPin", e.message, "ruim"); }
 }
 
+// Sem valor no .env vale o padrao do robo; escolher esta opcao grava vazio.
+const PADRAO = '<option value="">padrão do robô</option>';
 async function carregar() {
   const estado = await api("/api/state");
-  const voz = $("ROBOTEYE_VOICE"); voz.innerHTML = "";
+  const voz = $("ROBOTEYE_VOICE"); voz.innerHTML = PADRAO;
   for (const v of estado.vozes) {
     const o = document.createElement("option");
     o.value = v.key; o.textContent = v.descricao + (v.online ? "  (nuvem)" : "");
     voz.append(o);
   }
-  const persona = $("ROBOTEYE_PERSONA"); persona.innerHTML = "";
+  const persona = $("ROBOTEYE_PERSONA"); persona.innerHTML = PADRAO;
   for (const p of estado.personas) { const o = document.createElement("option"); o.value = p; o.textContent = p; persona.append(o); }
   pintarFalas(estado.conversa);
   $("blocoAtualizar").style.display = estado.atualizacao && estado.atualizacao.disponivel ? "" : "none";
-  if (!window._relogioConversa) window._relogioConversa = setInterval(atualizarConversa, 3000);
-  atualizarPainel();
-  if (!window._relogioPainel) window._relogioPainel = setInterval(atualizarPainel, 6000);
-  if (!window._relogioControle) window._relogioControle = setInterval(async () => {
-    try { pintarControle((await api("/api/robo")).controle); } catch (e) {}
-  }, 2000);
-  for (const campo of CAMPOS) { if (estado.config[campo]) $(campo).value = estado.config[campo]; }
+  if (!RELOGIOS.length) RELOGIOS.push(setInterval(atualizarConversa, 3000), setInterval(atualizarPainel, 2000));
+  for (const campo of CAMPOS) {
+    $(campo).value = estado.config[campo] || "";
+    SALVO[campo] = $(campo).value.trim();
+  }
 }
 
 /* ---------- conversa ---------- */
@@ -421,14 +435,17 @@ function pollRapido() {
   }, 900);
 }
 async function atualizarConversa() {
+  if (document.hidden) return;
   try { const estado = await api("/api/state"); pintarFalas(estado.conversa); } catch (e) {}
 }
 
 /* ---------- painel / status ---------- */
+// O nome do celular e de quem se conectar; como HTML, rodaria codigo com o PIN na mao.
+function limpo(t) { return String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
 function medida(rotulo, valor, sub, estado) {
   const classe = estado ? " " + estado : "";
-  const rodape = sub ? `<span class="sub">${sub}</span>` : "";
-  return `<div class="medida${classe}"><span class="rot">${rotulo}</span><span class="val">${valor}</span>${rodape}</div>`;
+  const rodape = sub ? `<span class="sub">${limpo(sub)}</span>` : "";
+  return `<div class="medida${classe}"><span class="rot">${limpo(rotulo)}</span><span class="val">${limpo(valor)}</span>${rodape}</div>`;
 }
 function duracao(s) {
   if (s === null || s === undefined) return "?";
@@ -451,6 +468,8 @@ function pintarControle(c) {
     .map((u,i) => `<span style="opacity:${(1-i*0.075).toFixed(2)}">${SETAS[u.direcao]||"?"}</span>`).join("");
 }
 async function atualizarPainel() {
+  // Cada leitura custa CPU ao robo: so com o painel a vista.
+  if (document.hidden || !$("ajustes").open) return;
   let r; try { r = await api("/api/robo"); } catch (e) { return; }
   const partes = [];
   if (r.temperatura !== null) {
@@ -478,7 +497,7 @@ async function atualizar() {
   if (!confirm("Buscar a versão publicada e reiniciar o robô?")) return;
   mostrar("resAtualizar", "procurando...", "");
   try { await api("/api/atualizar", {}); mostrar("resAtualizar", "atualizando… a página volta em instantes", ""); }
-  catch (e) { mostrar("resAtualizar", e.message, "erro"); }
+  catch (e) { mostrar("resAtualizar", e.message, "ruim"); }
 }
 async function testarIA() {
   mostrar("resIA", "testando...", "neutro");
@@ -496,10 +515,16 @@ async function testarVoz() {
   try { const r = await api("/api/test/voice", {}); mostrar("resVoz", r.ok ? `falou com a voz ${r.voz}` : "nao saiu audio", r.ok ? "ok" : "ruim"); }
   catch (e) { mostrar("resVoz", e.message, "ruim"); }
 }
-function coletar() { const dados = {}; for (const campo of CAMPOS) dados[campo] = $(campo).value.trim(); return dados; }
+function coletar() {
+  const dados = {};
+  for (const campo of CAMPOS) { const v = $(campo).value.trim(); if (v !== SALVO[campo]) dados[campo] = v; }
+  return dados;
+}
 async function salvar() {
   mostrar("resSalvar", "salvando...", "neutro");
-  try { await api("/api/config", coletar()); mostrar("resSalvar", "salvo. reinicie o robo para valer.", "ok"); return true; }
+  const mudou = coletar();
+  if (!Object.keys(mudou).length) { mostrar("resSalvar", "nada mudou.", "neutro"); return true; }
+  try { await api("/api/config", mudou); Object.assign(SALVO, mudou); mostrar("resSalvar", "salvo. reinicie o robo para valer.", "ok"); return true; }
   catch (e) { mostrar("resSalvar", e.message, "ruim"); return false; }
 }
 async function reiniciar() {
@@ -508,6 +533,7 @@ async function reiniciar() {
   try { const r = await api("/api/restart", {}); mostrar("resSalvar", r.ok ? "reiniciado." : ("nao reiniciou: " + r.erro), r.ok ? "ok" : "ruim"); }
   catch (e) { mostrar("resSalvar", e.message, "ruim"); }
 }
+$("ajustes").addEventListener("toggle", atualizarPainel);
 $("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") entrar(); });
 </script>
 </body>

@@ -354,6 +354,12 @@ class Speaker:
                 except SpeechError as exc:
                     logger.error("falha ao falar: %s", exc)
                     self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
+                except Exception as exc:
+                    # O adiantamento falhou e a frase foi sintetizada aqui de
+                    # novo: sem este ramo, um erro que nao fosse `SpeechError`
+                    # encerrava a thread, e o robo ficava mudo ate reiniciar.
+                    logger.exception("erro inesperado no locutor")
+                    self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
                 finally:
                     # Este `finally` faltava, e o `continue` abaixo pulava o do
                     # outro caminho: quando a ULTIMA fala de uma resposta vinha

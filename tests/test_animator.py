@@ -537,7 +537,93 @@ class TestCorEBoca:
         assert animator.faceDrift() == (0.0, 0.0)
 
 
+def saltoDaBoca(antes: EyeFrame, depois: EyeFrame) -> float:
+    """Quanto a boca andou entre dois quadros, em pixels numa tela de 1024x600."""
+    dx = depois.mouth.offsetX - antes.mouth.offsetX
+    dy = depois.mouth.offsetY - antes.mouth.offsetY
+    return max(abs(dx), abs(dy)) * 0.4
+
+
+class TestTrocasSemSalto:
+    """Nenhuma troca de estado pode teleportar um pedaço do rosto."""
+
+    @pytest.mark.parametrize("semente", range(12))
+    def testDormirEAcordar(self, semente: int) -> None:
+        face = EyeAnimator(rng=random.Random(semente), idleAnimations=False)
+        avancar(face, 1.5 + semente * 0.3)
+        face.lookAt(180.0, 20.0, 0.0)
+        antes = avancar(face, 0.3)
+        face.sleep()
+        depois = face.update(PASSO)
+        assert saltoDaBoca(antes, depois) < 4
+
+        antes = avancar(face, 1.0)
+        face.wake()
+        assert saltoDaBoca(antes, face.update(PASSO)) < 4
+
+    @pytest.mark.parametrize("semente", range(12))
+    def testComecoEFimDaFala(self, semente: int) -> None:
+        face = EyeAnimator(rng=random.Random(semente), idleAnimations=False)
+        avancar(face, 0.5)
+        face.lookAt(0.0, 0.0, 0.0)
+        antes = face.update(PASSO)
+        face.setActivity(Expression.SPEAKING)
+        face.setSpeechLevel(0.0)
+        for _ in range(60):
+            depois = face.update(PASSO)
+            assert abs(depois.left.height - antes.left.height) * 256 < 8
+            antes = depois
+        face.setActivity(None)
+        assert abs(face.update(PASSO).left.height - antes.left.height) * 256 < 3
+
+    @pytest.mark.parametrize("quadros", range(6, 90, 7))
+    def testTontaEntraEECortada(self, animator: EyeAnimator, quadros: int) -> None:
+        antes = avancar(animator, 0.5)
+        animator.setMood(Expression.DIZZY)
+        depois = animator.update(PASSO)
+        assert abs(depois.right.offsetX - antes.right.offsetX) * 0.4 < 3
+
+        antes = avancar(animator, quadros * PASSO)
+        olhar = animator.gazeX.value
+        animator.setActivity(Expression.LISTENING)
+        animator.lookAt(olhar, animator.gazeY.value, 0.0)
+        depois = animator.update(PASSO)
+        for a, b in ((antes.left, depois.left), (antes.right, depois.right)):
+            assert abs(b.offsetX - a.offsetX) * 0.4 < 5
+
+    def testFuriaNaoTremeDormindo(self, animator: EyeAnimator) -> None:
+        animator.setMood(Expression.RAGE)
+        avancar(animator, 0.5)
+        animator.sleep()
+        avancar(animator, 1.0)
+        xs = [f.left.offsetX for f in coletar(animator, 0.5)]
+        assert max(xs) - min(xs) < 0.1
+
+
+def testAcordarPiscaLogo(animator: EyeAnimator) -> None:
+    animator.sleep()
+    avancar(animator, 2.0)
+    animator.wake()
+    fases = []
+    for _ in range(int(1.4 * 60)):
+        animator.update(PASSO)
+        fases.append(animator.blinkPhase)
+    fechadas = sum(a == "open" != b or (a, b) == ("opening", "closing") for a, b in pairwise(fases))
+    assert fechadas == 2
+
+
 class TestOuvir:
+    @pytest.mark.parametrize("semente", range(5))
+    def testNaoDesviaOOlharDeQuemFala(self, semente: int) -> None:
+        face = EyeAnimator(rng=random.Random(semente))
+        face.setActivity(Expression.LISTENING)
+        avancar(face, 0.3)
+        olhares = []
+        for _ in range(60 * 10):
+            face.update(PASSO)
+            olhares.append(abs(face.gazeX.value))
+        assert max(olhares) < 1
+
     def testOuvindoInclinaACabeca(self, animator: EyeAnimator) -> None:
         animator.setActivity(Expression.LISTENING)
         frame = avancar(animator, 0.6)

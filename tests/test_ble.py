@@ -6,9 +6,14 @@ pelo BLE, que e logica pura — a mesma que o firmware do ESP32 fazia em C++.
 
 from __future__ import annotations
 
+import json
+import time
+from types import SimpleNamespace
+
 import pytest
 
-from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, PonteBLE
+from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, EntregaMqtt, PonteBLE
+from roboteye.ble.mqtt import rotulo
 from roboteye.ble.nus import MAX_LINHA
 
 
@@ -110,6 +115,104 @@ class TestQuandoOCelularSome:
         ponte.aoConectar()
         escrever(ponte, b'"F"}\n')
         assert {"cmd": "F"} not in recebidos
+
+
+CELULAR_A = {"device": "/org/bluez/hci0/dev_AA_AA_AA_AA_AA_AA"}
+CELULAR_B = {"device": "/org/bluez/hci0/dev_BB_BB_BB_BB_BB_BB"}
+
+
+class TestDoisCelulares:
+    """O BlueZ aceita mais de um celular, e cada um manda as suas linhas."""
+
+    def testMeiaLinhaDeUmNaoEstragaAParadaDoOutro(self, ponte, recebidos) -> None:
+        ponte.aoReceber(b'{"tipo":"mot', CELULAR_B)
+        ponte.aoReceber(b'{"tipo":"parada_emergencia"}\n', CELULAR_A)
+        ponte.aoReceber(b'or"}\n', CELULAR_B)
+        assert recebidos == [{"tipo": "parada_emergencia"}, {"tipo": "motor"}]
+
+    def testUmConectarNaoApagaALinhaDoOutro(self, ponte, recebidos) -> None:
+        ponte.aoReceber(b'{"cmd":', CELULAR_A)
+        ponte.aoConectar(SimpleNamespace(address="BB:BB:BB:BB:BB:BB"))
+        ponte.aoReceber(b'"S"}\n', CELULAR_A)
+        assert recebidos == [{"cmd": "S"}]
+
+    def testDesconectarDescartaSoASobraDele(self, ponte, recebidos) -> None:
+        ponte.aoReceber(b'{"cmd":', CELULAR_A)
+        ponte.aoReceber(b'{"cmd":', CELULAR_B)
+        ponte.aoDesconectar("00:00:00:00:00:00", "AA:AA:AA:AA:AA:AA")
+        ponte.aoReceber(b'"F"}\n', CELULAR_A)
+        ponte.aoReceber(b'"S"}\n', CELULAR_B)
+        assert recebidos == [{"tipo": "parada_emergencia"}, {"cmd": "S"}]
+
+
+class TestFilaSemBroker:
+    """Com o broker fora, comando velho não pode ficar guardado para depois."""
+
+    @pytest.fixture
+    def entrega(self) -> EntregaMqtt:
+        # Sem `importorskip`: sem o paho estes testes falham, em vez de sumir.
+        import paho.mqtt.client as mqtt
+
+        entrega = EntregaMqtt()
+        # O paho de verdade, sem conectar: é ele que decide o que fica na fila.
+        entrega.cliente = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        return entrega
+
+    def guardados(self, entrega: EntregaMqtt) -> list[dict]:
+        return [json.loads(m.payload) for m in entrega.cliente._out_messages.values()]
+
+    @pytest.mark.parametrize(
+        "comando",
+        [
+            {"cmd": "F"},
+            {"tipo": "motor", "acao": "frente", "velocidade": 80},
+            {"tipo": "motor", "acao": "mover", "linear": 0.8, "angular": 0},
+        ],
+    )
+    def testMovimentoNaoFicaGuardado(self, entrega: EntregaMqtt, comando: dict) -> None:
+        entrega(comando)
+        assert self.guardados(entrega) == []
+
+    @pytest.mark.parametrize(
+        "comando",
+        [
+            {"cmd": "S"},
+            {"cmd": "s"},
+            {"tipo": "parada_emergencia"},
+            {"cmd": None, "tipo": "parada_emergencia"},
+            {"tipo": "motor", "acao": "parar"},
+            {"tipo": "motor", "acao": "mover", "linear": 0, "angular": 0},
+            {"tipo": "ia", "modo": "local"},
+        ],
+    )
+    def testParadaESwitchDeIaChegamNaVolta(self, entrega: EntregaMqtt, comando: dict) -> None:
+        entrega(comando)
+        (guardado,) = self.guardados(entrega)
+        assert comando.items() <= guardado.items()
+
+    def testLevaAHoraEmQueChegou(self, entrega: EntregaMqtt) -> None:
+        """Os motores descartam movimento velho por ela; a do celular não vale."""
+        antes = time.monotonic()
+        entrega({"cmd": "S", "recebido_em": 1e12})
+        (guardado,) = self.guardados(entrega)
+        assert antes <= guardado["recebido_em"] <= time.monotonic()
+
+
+class TestLogSemConteudo:
+    def testNemLinhaInvalidaNemComandoVaoParaOLog(self, ponte: PonteBLE, monkeypatch) -> None:
+        avisos: list[str] = []
+        for modulo in ("roboteye.ble.nus", "roboteye.ble.mqtt"):
+            monkeypatch.setattr(
+                f"{modulo}.logger.warning", lambda msg, *args: avisos.append(msg % args)
+            )
+        escrever(ponte, b'{"tipo":"wifi","senha":"segredo\n')
+        EntregaMqtt()({"tipo": "wifi", "senha": "segredo"})
+        assert len(avisos) == 2
+        assert "segredo" not in " ".join(avisos)
+
+    @pytest.mark.parametrize("campo", ["cmd", "tipo"])
+    def testObjetoNoLugarDoTipoNaoVaiParaOLog(self, campo: str) -> None:
+        assert rotulo({campo: {"senha": "segredo"}}) == "sem tipo"
 
 
 class TestPacoteDeAnuncio:

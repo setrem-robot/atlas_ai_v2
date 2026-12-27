@@ -64,7 +64,7 @@ class WhisperEars:
         if self.modelo is not None:
             return
         try:
-            from fasterWhisper import WhisperModel
+            from faster_whisper import WhisperModel
 
             self.modelo = WhisperModel(
                 self.nomeModelo,

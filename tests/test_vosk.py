@@ -83,6 +83,27 @@ class TestRuidoNaoViraPalavra:
         assert list(ears.reconhecer(ReconhecedorFalso(texto="[unk]", aCada=3))) == []
 
 
+class TestConfiancaPorPalavra:
+    def testMediaSemContarORuido(self) -> None:
+        from roboteye.hearing.voskEars import confiancaMedia
+
+        palavras = [
+            {"word": "que", "conf": 1.0},
+            {"word": "horas", "conf": 0.5},
+            {"word": "[unk]", "conf": 0.1},
+        ]
+        assert confiancaMedia({"text": "que horas", "result": palavras}) == 0.75
+
+    def testSemPalavrasFicaVazia(self) -> None:
+        """Desligada (o padrão), o Vosk só devolve o texto."""
+        ears = ouvido()
+        for _ in range(3):
+            ears.blocos.put(b"\x00" * BLOCO)
+        ears.blocos.put(None)
+        (frase,) = ears.reconhecer(ReconhecedorFalso(aCada=3))
+        assert frase.confiancaPalavras is None
+
+
 class TestOAvisoDeFimDeFrase:
     """O bipe de "terminei de ouvir". O Vosk não passa pelo `Microfone`, então
     sem isto o robô trocaria de motor de escuta e emudeceria os dois sinais."""
