@@ -96,6 +96,9 @@ class SpeechStarted(Event):
 class SpeechFinished(Event):
     """Todo o audio da resposta terminou de tocar."""
 
+    #: Ela ja esta pensando em outra pergunta: a escuta continua fechada.
+    pensando: bool = False
+
 
 @dataclass(frozen=True, slots=True)
 class ErrorOccurred(Event):

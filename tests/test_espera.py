@@ -142,6 +142,36 @@ def testDepoisDaFraseAindaSemRespostaOLocutorCala(cena) -> None:
     assert locutor.waitUntilIdle(2)
 
 
+def testFimDaRespostaVelhaNaoEncerraAEsperaDaNova(cena, recorder) -> None:
+    """Pergunta nova pelo app enquanto ela pensa: a velha ainda termina de sair."""
+    locutor, _, _, ditas = cena
+    locutor.esperarResposta()  # a primeira pergunta
+    locutor.interrupt()  # chega a segunda
+    locutor.say("A resposta velha.")
+    locutor.endTurn()
+    locutor.esperarResposta()  # começa a pensar na segunda
+    assert recorder.waitFor(SpeechFinished)
+    assert ditas == []
+    time.sleep(PRAZO * 2)
+    assert len(ditas) == 1, "a espera da nova foi cancelada"
+    locutor.say("A nova.")
+    locutor.endTurn()
+    assert locutor.waitUntilIdle(5)
+    assert [e.pensando for e in recorder.ofType(SpeechFinished)] == [True, False]
+
+
+def testPararAVelhaEnquantoPensaNaNovaTambemMantemAEspera(cena, recorder) -> None:
+    locutor, _, _, ditas = cena
+    locutor.esperarResposta()
+    locutor.say("A resposta velha.")
+    locutor.endTurn()
+    locutor.esperarResposta()
+    locutor.interrupt()
+    assert [e.pensando for e in recorder.ofType(SpeechFinished)] == [True]
+    time.sleep(PRAZO * 2)
+    assert len(ditas) == 1
+
+
 def testNaoRepeteAAnterior() -> None:
     frases = FrasesDeEspera(Voz(), lambda voz, frase: voz.synthesize(frase))
     frases.trabalhar()

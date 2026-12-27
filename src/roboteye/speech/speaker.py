@@ -186,6 +186,8 @@ class Utterance:
     text: str
     generation: int
     endOfTurn: bool = False
+    #: A qual pergunta pertence o fim de turno. Ver `Speaker.turno`.
+    turno: int = 0
     #: Audio ja pronto que **nao e fala**: o sinal de escuta. Passa pela mesma
     #: fila para o dispositivo de audio continuar tendo um dono so, mas nao
     #: publica `SpeechStarted` — e isso importa, porque quem escuta esse evento
@@ -242,6 +244,10 @@ class Speaker:
         #: Fins de turno pedidos e ainda nao anunciados. E o anuncio que reabre
         #: o microfone, entao nenhum pode se perder numa interrupcao.
         self.finsPendentes = 0
+        #: Quantas perguntas ela ja comecou a pensar. O fim de turno que traz um
+        #: numero antigo e o de uma resposta que outra pergunta ja atropelou.
+        self.turno = 0
+        self.turnoDoFim = 0
         #: Se a proxima fala e a primeira de uma resposta.
         self.comecoDoTurno = True
         #: Quando o silencio de quem espera a resposta fica longo demais. `None`:
@@ -345,11 +351,14 @@ class Speaker:
 
     def esperarResposta(self) -> None:
         """Ela comecou a pensar: se o som demorar, uma frase curta quebra o silencio."""
-        if not self.falaPortugues:
-            return
         with self.anuncio:
-            self.esperaAte = time.monotonic() + ESPERA_S
+            self.turno += 1
+            self.armarEspera()
         self.sinalizar(())  # acorda o locutor, que esta parado na fila sem prazo
+
+    def armarEspera(self) -> None:
+        if self.falaPortugues:
+            self.esperaAte = time.monotonic() + ESPERA_S
 
     def desistirDaEspera(self) -> None:
         """Nao ha mais resposta a esperar. Depois disto a frase nao comeca."""
@@ -371,7 +380,8 @@ class Speaker:
             with self.state.lock:
                 generation = self.state.generation
             self.finsPendentes += 1
-            self.queue.put(Utterance("", generation, endOfTurn=True))
+            self.turnoDoFim = self.turno
+            self.queue.put(Utterance("", generation, endOfTurn=True, turno=self.turno))
 
     def interrupt(self) -> None:
         """Cala a boca agora: descarta a fila e corta o audio em reproducao.
@@ -389,7 +399,11 @@ class Speaker:
             self.cortar()
             if self.finsPendentes:
                 self.finsPendentes = 0
-                self.bus.publish(SpeechFinished())
+                pensando = self.turnoDoFim != self.turno
+                if pensando:
+                    self.armarEspera()
+                    self.sinalizar(())  # acorda o locutor, para ele ver o prazo
+                self.bus.publish(SpeechFinished(pensando=pensando))
 
     def cortar(self) -> None:
         with self.state.lock:
@@ -534,10 +548,14 @@ class Speaker:
                 return  # interrompido agora mesmo: `interrupt` ja anunciou
             self.finsPendentes = max(0, self.finsPendentes - 1)
             self.comecoDoTurno = True
+            pensando = item.turno != self.turno
             self.esperaAte = None
+            if pensando:
+                # A resposta velha acabou agora: a espera pela nova recomeca.
+                self.armarEspera()
             if self.envelope is not None:
                 self.envelope.end()
-            self.bus.publish(SpeechFinished())
+            self.bus.publish(SpeechFinished(pensando=pensando))
         self.prepararEspera()
 
     def anunciarSilencioSeAcabou(self) -> None:

@@ -326,8 +326,8 @@ class FaceApp:
                 self.animator.setActivity(Expression.SPEAKING)
                 self.setCaption(text)
 
-            case SpeechFinished():
-                self.animator.setActivity(None)
+            case SpeechFinished(pensando=pensando):
+                self.animator.setActivity(Expression.THINKING if pensando else None)
 
             case AssistantReply(text=text):
                 self.setCaption(text)

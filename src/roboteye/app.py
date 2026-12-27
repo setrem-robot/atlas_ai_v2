@@ -247,7 +247,7 @@ class Application:
         # Os eventos de fala ja existem — so faltava alguem escutar por eles.
         ouvido = self.ears
         self.bus.subscribe(lambda e: ouvido.pausar(), eventType=SpeechStarted)
-        self.bus.subscribe(lambda e: self.voltarAEscutar(), eventType=SpeechFinished)
+        self.bus.subscribe(self.aoTerminarDeFalar, eventType=SpeechFinished)
 
         # **Pensar e transcrever nao cabem juntos em quatro nucleos.**
         #
@@ -437,6 +437,11 @@ class Application:
         if self.destravarEscuta is not None:
             self.destravarEscuta.cancel()
             self.destravarEscuta = None
+
+    def aoTerminarDeFalar(self, evento: Event) -> None:
+        if isinstance(evento, SpeechFinished) and evento.pensando:
+            return  # acabou a resposta velha; quem reabre e o fim da nova
+        self.voltarAEscutar()
 
     def voltarAEscutar(self) -> None:
         """Fim do turno: a escuta volta e o proximo sinal fica liberado."""

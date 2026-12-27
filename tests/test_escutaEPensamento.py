@@ -152,6 +152,14 @@ class TestAFraseDeEsperaNaoEntraNoMicrofone:
 
 
 class TestAEscutaParaEnquantoElaPensa:
+    def testFimDaRespostaVelhaNaoAbreOMicrofone(self, app, bus: EventBus) -> None:
+        ordem: list[str] = []
+        app.ears.retomar = lambda: ordem.append("retoma")
+        bus.publish(SpeechFinished(pensando=True))
+        assert ordem == []
+        bus.publish(SpeechFinished())
+        assert ordem == ["retoma"]
+
     def testPensarCalaOMicrofone(self, app, bus: EventBus) -> None:
         bus.publish(ThinkingStarted())
         assert app.ears.pausado, "o reconhecimento continuaria roubando os núcleos"
