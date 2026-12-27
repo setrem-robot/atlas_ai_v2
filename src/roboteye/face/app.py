@@ -31,8 +31,8 @@ from roboteye.core.events import (
     UserMessage,
     queueSubscriber,
 )
+from roboteye.core.frases import fraseDoAviso, fraseDoErro
 from roboteye.core.humor import Animo, elogiou, humorDaFala, riu, xingou
-from roboteye.core.text import truncate
 from roboteye.face.animator import EyeAnimator, EyeFrame
 from roboteye.face.expressions import Expression
 from roboteye.face.layout import EyeLayout
@@ -326,15 +326,17 @@ class FaceApp:
             case AssistantReply(text=text):
                 self.setCaption(text)
 
-            case ErrorOccurred(message=message):
+            # O `message` dos dois e texto tecnico, e nao entra aqui de
+            # proposito: ver `core/frases.py`. A cara tambem nao fica brava, que
+            # quem esta na frente dela acharia que e com ele.
+            case ErrorOccurred(source=origem):
                 self.animator.setActivity(None)
-                self.animator.setMood(Expression.ANGRY)
-                self.setCaption(f"[{truncate(message, 90)}]")
+                self.setCaption(fraseDoErro(origem))
 
-            case Notice(message=message):
-                # Aviso, nao falha: nada de ficar brava nem de cortar a fala em
-                # curso. So aparece escrito, e a animacao segue como estava.
-                self.setCaption(f"({truncate(message, 90)})")
+            case Notice(source=origem):
+                # Aviso, nao falha: nao corta a fala em curso.
+                if frase := fraseDoAviso(origem):
+                    self.setCaption(frase)
 
             case Shutdown():
                 self.running = False

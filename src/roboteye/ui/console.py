@@ -21,6 +21,7 @@ from roboteye.core.events import (
     ThinkingStarted,
     UserMessage,
 )
+from roboteye.core.frases import fraseDoAviso, fraseDoErro
 from roboteye.loggingSetup import getLogger
 
 logger = getLogger(__name__)
@@ -186,10 +187,12 @@ class ConsoleChat:
                     self.aguardandoDesde = None
             case AssistantReply(text=text):
                 print(f"{REPLY_PREFIX}{text}")
-            case ErrorOccurred(message=message, source=source):
-                print(f"{ERROR_PREFIX}[{source}] {message}")
-            case Notice(message=message, source=source):
-                print(f"{NOTICE_PREFIX}[{source}] {message}")
+            # O motivo tecnico ja saiu no log, que aparece neste mesmo terminal.
+            case ErrorOccurred(source=origem):
+                print(f"{ERROR_PREFIX}{fraseDoErro(origem)}")
+            case Notice(source=origem):
+                if frase := fraseDoAviso(origem):
+                    print(f"{NOTICE_PREFIX}{frase}")
 
     def printHeard(self, event: SpeechHeard) -> None:
         """Mostra o que o microfone entendeu, com as medidas do reconhecimento."""

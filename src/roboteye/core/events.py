@@ -99,7 +99,11 @@ class SpeechFinished(Event):
 
 @dataclass(frozen=True, slots=True)
 class ErrorOccurred(Event):
-    """Algo falhou em um subsistema, sem derrubar a aplicacao."""
+    """Algo falhou em um subsistema, sem derrubar a aplicacao.
+
+    `message` e o motivo tecnico, para o log e a pagina. A tela do robo mostra a
+    frase de `core/frases.py`, escolhida por `source`.
+    """
 
     message: str
     source: str = "app"

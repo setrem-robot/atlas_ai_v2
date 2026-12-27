@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import threading
 import time
 
@@ -109,13 +110,35 @@ class TestFaceApp:
         threading.Thread(target=publicar, daemon=True).start()
         rodarPor(face, 0.4)
 
-    def testErroDeixaAFaceBrava(self, settings: FaceSettings, bus: EventBus) -> None:
+    @pytest.mark.parametrize(
+        ("evento", "frase"),
+        [
+            (
+                ErrorOccurred(message="[Errno 111] em 192.168.0.9:11434", source="llm"),
+                "Não consegui responder agora",
+            ),
+            (ErrorOccurred(message="KeyError: 'x'", source="assistant"), None),
+            (ErrorOccurred(message="PortAudio -9996", source="speech"), None),
+            (ErrorOccurred(message="vosk ausente (rode: ./x.sh)", source="hearing"), None),
+            (ErrorOccurred(message="Traceback"), None),
+            (Notice(message="voz reserva (piper): edge", source="speech"), None),
+        ],
+        ids=["ia", "assistente", "voz", "escuta", "sem origem", "troca de voz"],
+    )
+    def testErroViraFraseSimplesENaoDeixaAFaceBrava(
+        self, settings: FaceSettings, bus: EventBus, evento, frase
+    ) -> None:
         face = FaceApp(settings, bus)
+        face.apply(ThinkingStarted())
+        humor = face.animator.mood
+        face.apply(evento)
 
-        threading.Timer(0.05, lambda: bus.publish(ErrorOccurred(message="deu ruim"))).start()
-        rodarPor(face, 0.3)
-
-        assert face.animator.currentExpression is Expression.ANGRY
+        assert face.animator.mood is humor
+        assert face.caption, "ninguém ficou sabendo"
+        assert not re.search(r"[\[\]():/_0-9]", face.caption), face.caption
+        assert len(face.caption) <= 45
+        if frase:
+            assert face.caption == frase
 
     def testXingamentoDeixaBravaEATerceiraViraMonstro(
         self, settings: FaceSettings, bus: EventBus
@@ -245,7 +268,7 @@ class TestFaceParadaDesenhaMenos:
     def testLegendaNovaDesenhaNaHora(self, face: FaceApp, bus: EventBus) -> None:
         face.animator.sleep()
         self.desenhos(face, 5)
-        bus.publish(Notice(message="voz reserva"))
+        bus.publish(Notice(message="voz reserva", source="speech"))
         assert self.passo(face)
 
     def testOQueFicaNaTelaNuncaAtrasaMaisQueOLimite(self, face: FaceApp) -> None:

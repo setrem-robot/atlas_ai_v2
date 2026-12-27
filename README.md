@@ -436,7 +436,7 @@ cada frase. Para desligar, `ROBOTEYE_VOICE_FALLBACK=off`; para fixar outra voz, 
 E a troca **avisa**:
 
 ```
-  ~ [speech] falando pela voz reserva (kokoro): edge indisponivel
+  ~ Minha voz mudou um pouco
 ```
 
 Isso não é cosmético. A reserva é do mesmo idioma e do mesmo gênero, então soa
