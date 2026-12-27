@@ -885,6 +885,9 @@ Notas de desempenho num Pi:
   lentos, medidos em décimos de segundo, e a 30 não se distinguem dos de 60 —
   mas o quadro é gasto contínuo, então o que se economiza é metade de um núcleo,
   o dia inteiro.
+- **Parada** (ociosa ou dormindo), ela só redesenha depois de andar um quarto de
+  pixel: uns 16 quadros por segundo ociosa e 4 dormindo, com um terço a
+  metade da CPU a menos. Pergunta, fala ou piscada aparece no quadro em que acontece.
 - Em telas pequenas, use `ROBOTEYE_FACE_FULLSCREEN=true`; a face se redimensiona
   sozinha para qualquer resolução.
 - A reserva offline da voz escolhe sozinha uma voz **leve** em ARM. Cair numa

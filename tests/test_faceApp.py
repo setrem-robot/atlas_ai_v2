@@ -7,6 +7,7 @@ aparecem com a janela montada (fonte, redimensionamento, reação a eventos).
 from __future__ import annotations
 
 import os
+import random
 import threading
 import time
 
@@ -17,18 +18,23 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 pytest.importorskip("pygame")
 
+import pygame
+
 from roboteye.config import FaceSettings
 from roboteye.core.events import (
     AssistantReply,
     ErrorOccurred,
     EventBus,
+    ListeningChanged,
+    Notice,
     Shutdown,
     SpeechFinished,
     SpeechStarted,
     ThinkingStarted,
     UserMessage,
 )
-from roboteye.face.app import HINT_TEXT, FaceApp
+from roboteye.face.animator import EyeAnimator
+from roboteye.face.app import HINT_TEXT, MOVIMENTO_MINIMO, FaceApp
 from roboteye.face.expressions import Expression
 
 
@@ -187,3 +193,67 @@ class TestFaceApp:
     def testFaceEmTelaCheiaMonta(self, bus: EventBus) -> None:
         settings = FaceSettings(fullscreen=True, width=640, height=480, fps=60)
         rodarPor(FaceApp(settings, bus), 0.2)
+
+
+class TestFaceParadaDesenhaMenos:
+    """Parada, 30 desenhos por segundo saíam quase iguais: 22 a 26% de um núcleo do Pi."""
+
+    QUADRO = 1.0 / 30.0
+
+    @pytest.fixture
+    def face(self, settings: FaceSettings, bus: EventBus):
+        face = FaceApp(settings, bus)
+        # Com semente: os sorteios do humor e do olhar mudam a conta de quadros.
+        face.animator = EyeAnimator(rng=random.Random(7))
+        face.createWindow()
+        yield face
+        pygame.quit()
+
+    def passo(self, face: FaceApp) -> bool:
+        """Um quadro do laço, sem a janela: devolve se ele seria desenhado."""
+        face.handleBusEvents()
+        face.ageCaption(self.QUADRO)
+        return face.valeDesenhar(face.animator.update(self.QUADRO), self.QUADRO)
+
+    def desenhos(self, face: FaceApp, segundos: float) -> float:
+        quadros = round(segundos * 30)
+        return sum(self.passo(face) for _ in range(quadros)) / segundos
+
+    def testOciosaDesenhaMenosEDormindoMenosAinda(self, face: FaceApp) -> None:
+        assert self.desenhos(face, 120) < 20
+        face.animator.sleep()
+        self.desenhos(face, 2)
+        assert 1 <= self.desenhos(face, 60) < 8
+
+    @pytest.mark.parametrize(
+        "evento", [ThinkingStarted(), SpeechStarted(text="oi"), ListeningChanged(active=True)]
+    )
+    def testComAlgoAcontecendoDesenhaTodoQuadroNaHora(
+        self, face: FaceApp, bus: EventBus, evento
+    ) -> None:
+        face.animator.sleep()
+        self.desenhos(face, 5)
+        bus.publish(evento)
+        assert all(self.passo(face) for _ in range(60))
+
+    def testAcordarApareceJaNoQuadroSeguinte(self, face: FaceApp, bus: EventBus) -> None:
+        face.animator.sleep()
+        self.desenhos(face, 5)
+        bus.publish(UserMessage(text="olá"))
+        assert any(self.passo(face) for _ in range(3))
+
+    def testLegendaNovaDesenhaNaHora(self, face: FaceApp, bus: EventBus) -> None:
+        face.animator.sleep()
+        self.desenhos(face, 5)
+        bus.publish(Notice(message="voz reserva"))
+        assert self.passo(face)
+
+    def testOQueFicaNaTelaNuncaAtrasaMaisQueOLimite(self, face: FaceApp) -> None:
+        """Nem piscada nem olhar podem sair picotados: só o parado é pulado."""
+        assert face.renderer is not None
+        for _ in range(30 * 60):
+            face.handleBusEvents()
+            frame = face.animator.update(self.QUADRO)
+            face.valeDesenhar(frame, self.QUADRO)
+            assert face.naTela is not None
+            assert face.renderer.distance(frame, face.naTela[0]) < MOVIMENTO_MINIMO

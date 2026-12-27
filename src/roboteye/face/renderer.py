@@ -26,7 +26,7 @@ amostragem, nao na posicao final.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pygame
@@ -75,6 +75,10 @@ GRADIENT_DEPTH = 0.16
 #: smoothscale inutil de um reajuste de poucos por cento (o olho a 800x480 cai
 #: exatamente nesse caso), sem diferenca visivel.
 NO_RESCALE_ABOVE = 0.9
+
+
+#: Abaixo disto o vortice do tonto nao e desenhado.
+SWIRL_VISIBLE = 0.003
 
 
 def qualityFor(name: str) -> RenderQuality:
@@ -170,6 +174,55 @@ class EyeRenderer:
         if hint:
             self.drawHint(hint)
 
+    def distance(self, a: EyeFrame, b: EyeFrame) -> float:
+        """Quanto a face se moveu entre dois quadros, em pixels desta tela.
+
+        Soma as parcelas em vez de tirar o maximo: erra para mais, entao nenhum
+        ponto da borda andou mais do que o devolvido. Cor e vortice nao se medem
+        em pixels; mudou um deles, a distancia e infinita.
+        """
+        if (a.eyeColor, a.backgroundColor) != (b.eyeColor, b.backgroundColor):
+            return math.inf
+        # O vortice some devagar e deixa um resto que nem chega a ser desenhado;
+        # comparado cru, ele contaria como mudanca por mais de um minuto.
+        if max(a.swirl, b.swirl) > SWIRL_VISIBLE:
+            return math.inf
+        eyes = max(self.eyeDistance(a.left, b.left), self.eyeDistance(a.right, b.right))
+        return max(eyes, self.mouthDistance(a.mouth, b.mouth) if self.mouthEnabled else 0.0)
+
+    def eyeDistance(self, a: EyeShape, b: EyeShape) -> float:
+        layout = self.layout
+        lids = abs(a.topLid - b.topLid) + abs(a.bottomLid - b.bottomLid)
+        lids += abs(a.topLidSlant - b.topLidSlant)
+        return (
+            (abs(a.offsetX - b.offsetX) + abs(a.offsetY - b.offsetY)) * layout.scale
+            + (abs(a.width - b.width) / 2.0 + abs(a.radius - b.radius)) * layout.eyeWidth
+            + (abs(a.height - b.height) / 2.0 + lids) * layout.eyeHeight
+        )
+
+    def mouthDistance(self, a: MouthShape, b: MouthShape) -> float:
+        layout = self.layout
+        # O resto (transparencia, dentes) so muda em troca de expressao.
+        same = replace(
+            b,
+            width=a.width,
+            curve=a.curve,
+            openness=a.openness,
+            thickness=a.thickness,
+            offsetX=a.offsetX,
+            offsetY=a.offsetY,
+        )
+        if same != a:
+            return math.inf
+        height = abs(a.curve - b.curve) * mask.MOUTH_CURVE_DEPTH
+        height += abs(a.openness - b.openness) * mask.MOUTH_OPEN_GAIN * (1.0 + mask.MOUTH_JAW)
+        height += abs(a.thickness - b.thickness)
+        return (
+            (abs(a.offsetX - b.offsetX) + abs(a.offsetY - b.offsetY)) * layout.scale
+            + abs(a.width - b.width) / 2.0 * layout.mouthWidth
+            + height * layout.mouthHeight / 2.0
+        )
+
     def drawEye(
         self,
         shape: EyeShape,
@@ -216,7 +269,7 @@ class EyeRenderer:
                 opacity=eyeOpacity,
             )
 
-        if swirl > 0.003:
+        if swirl > SWIRL_VISIBLE:
             self.drawSpiral(centerX, centerY, eyeWidth, eyeHeight, color, swirl, swirlPhase)
 
     def drawGlow(
