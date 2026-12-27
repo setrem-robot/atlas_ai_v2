@@ -93,6 +93,10 @@ class LocutorFalso:
     calado = True
     fimsDeTurno = 0
 
+    def esperarResposta(self) -> None: ...
+
+    def desistirDaEspera(self) -> None: ...
+
     def sinalizar(self, chunks) -> None: ...
 
     def waitUntilIdle(self, timeout: float | None = None) -> bool:
@@ -125,6 +129,26 @@ def app(bus: EventBus):
     aplicacao.abrirOuvidos()
     yield aplicacao
     aplicacao.cancelarDestravamento()
+
+
+class TestAFraseDeEsperaNaoEntraNoMicrofone:
+    def anotar(self, app) -> list[str]:
+        ordem: list[str] = []
+        app.ears.pausar = lambda: ordem.append("pausa")
+        app.ears.retomar = lambda: ordem.append("retoma")
+        app.speaker.esperarResposta = lambda: ordem.append("arma")
+        app.speaker.desistirDaEspera = lambda: ordem.append("desarma")
+        return ordem
+
+    def testSoArmaDepoisDeFecharOMicrofone(self, app, bus: EventBus) -> None:
+        ordem = self.anotar(app)
+        bus.publish(ThinkingStarted())
+        assert ordem == ["pausa", "arma"]
+
+    def testNoErroDesarmaAntesDeReabrir(self, app, bus: EventBus) -> None:
+        ordem = self.anotar(app)
+        bus.publish(ErrorOccurred(message="modelo caiu", source="llm"))
+        assert ordem[0] == "desarma" and ordem[-1] == "retoma"
 
 
 class TestAEscutaParaEnquantoElaPensa:

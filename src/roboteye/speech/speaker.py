@@ -12,8 +12,9 @@ import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from roboteye.core.events import (
     ConexaoMudou,
@@ -29,6 +30,7 @@ from roboteye.loggingSetup import getLogger
 from roboteye.speech import sinal
 from roboteye.speech.base import AudioFormat, SemCaixa, SpeechChunk, SpeechError, TTSEngine
 from roboteye.speech.envelope import SpeechEnvelope
+from roboteye.speech.espera import ESPERA_S, FrasesDeEspera
 from roboteye.speech.player import AudioSink
 from roboteye.speech.polish import AudioPolish
 
@@ -80,7 +82,10 @@ def fatias(chunk: SpeechChunk) -> Iterator[bytes]:
 
 
 def antecipar(
-    blocos: Iterable[SpeechChunk], *, limite: int = BLOCOS_ADIANTE
+    blocos: Iterable[SpeechChunk],
+    *,
+    limite: int = BLOCOS_ADIANTE,
+    pegar: Callable[[queue.Queue], Any] = queue.Queue.get,
 ) -> Generator[SpeechChunk, None, None]:
     """Sintetiza numa thread propria enquanto o audio anterior toca.
 
@@ -120,7 +125,7 @@ def antecipar(
     threading.Thread(target=produzir, name="speaker-sintese", daemon=True).start()
     try:
         while True:
-            item = fila.get()
+            item = pegar(fila)
             if item is None:
                 return
             if isinstance(item, Exception):
@@ -221,6 +226,9 @@ class Speaker:
         #: Idioma da voz, que decide como numeros e abreviacoes sao lidos.
         self.language = language
 
+        #: As frases de espera so existem em portugues.
+        self.falaPortugues = language.lower().startswith("pt")
+
         self.queue: queue.Queue[Utterance | None] = queue.Queue()
         #: Item retirado da fila que nao coube no lote atual. So a thread do
         #: locutor mexe aqui, entao nao precisa de cadeado.
@@ -234,6 +242,15 @@ class Speaker:
         self.finsPendentes = 0
         #: Se a proxima fala e a primeira de uma resposta.
         self.comecoDoTurno = True
+        #: Quando o silencio de quem espera a resposta fica longo demais. `None`:
+        #: ninguem espera. Mexido sob `anuncio`.
+        self.esperaAte: float | None = None
+        self.espera = FrasesDeEspera(
+            engine,
+            lambda voz, frase: synthesizePolished(
+                voz, frase, language=self.language, polish=self.polish
+            ),
+        )
         #: Um anuncio de cada vez: um `SpeechStarted` atrasado, da frase que
         #: acabou de ser cortada, fecharia o microfone de novo sem volta.
         self.anuncio = threading.RLock()
@@ -263,6 +280,11 @@ class Speaker:
     def warmUp(self) -> None:
         """Pre-carrega o modelo de voz para que a primeira fala nao gaste esse tempo."""
         self.engine.warmUp()
+        self.prepararEspera()
+
+    def prepararEspera(self) -> None:
+        if self.falaPortugues:
+            self.espera.preparar()
 
     @property
     def engineName(self) -> str:
@@ -316,6 +338,19 @@ class Speaker:
         self.idle.clear()
         self.queue.put(Utterance("", generation, sinal=chunks))
 
+    def esperarResposta(self) -> None:
+        """Ela comecou a pensar: se o som demorar, uma frase curta quebra o silencio."""
+        if not self.falaPortugues:
+            return
+        with self.anuncio:
+            self.esperaAte = time.monotonic() + ESPERA_S
+        self.sinalizar(())  # acorda o locutor, que esta parado na fila sem prazo
+
+    def desistirDaEspera(self) -> None:
+        """Nao ha mais resposta a esperar. Depois disto a frase nao comeca."""
+        with self.anuncio:
+            self.esperaAte = None
+
     def conferirSaida(self) -> None:
         """Toca um instante de silencio, so para saber se ha caixa de som.
 
@@ -350,6 +385,7 @@ class Speaker:
         with self.state.lock:
             self.state.generation += 1
         self.comecoDoTurno = True
+        self.esperaAte = None
 
         # O que estava preparado era da fala que acabou de ser cortada.
         self.pronto = None
@@ -432,7 +468,7 @@ class Speaker:
                     self.anunciarSilencioSeAcabou()
                 continue
 
-            item = self.held.popleft() if self.held else self.queue.get()
+            item = self.held.popleft() if self.held else self.proximo()
             if item is None:
                 break
 
@@ -488,9 +524,11 @@ class Speaker:
                 return  # interrompido agora mesmo: `interrupt` ja anunciou
             self.finsPendentes = max(0, self.finsPendentes - 1)
             self.comecoDoTurno = True
+            self.esperaAte = None
             if self.envelope is not None:
                 self.envelope.end()
             self.bus.publish(SpeechFinished())
+        self.prepararEspera()
 
     def anunciarSilencioSeAcabou(self) -> None:
         """Marca o locutor como ocioso, se nao sobrou nada por dizer.
@@ -499,6 +537,8 @@ class Speaker:
         tiradas dela e ainda nao ditas, e anunciar silencio com uma delas
         pendente faz a face parar de falar antes da voz.
         """
+        if self.adiantando is not None and self.adiantando.is_alive():
+            return  # a proxima fala esta sendo preparada, fora da fila
         if self.queue.empty() and not self.held and self.pronto is None:
             self.setSpeaking(False)
             self.idle.set()
@@ -668,7 +708,8 @@ class Speaker:
                 item.text,
                 language=self.language,
                 polish=self.polish,
-            )
+            ),
+            pegar=self.esperarBloco,
         )
         try:
             self.tocar(item, blocos, medir=True)
@@ -692,6 +733,7 @@ class Speaker:
 
             if primeiro:
                 primeiro = False
+                self.desistirDaEspera()
                 if medir:
                     logger.info(
                         "TTS: primeiro audio em %.0f ms", (time.monotonic() - inicio) * 1000.0
@@ -716,6 +758,59 @@ class Speaker:
                 self.adiantar(item.generation)
                 self.sink.write(fatia)
                 self.tocou()
+
+    # A demora pode ser do modelo, que ainda nao escreveu, ou da voz, que ainda
+    # nao sintetizou. As duas esperas acontecem na thread do locutor, entao a
+    # frase curta nunca sai por cima da resposta.
+    def proximo(self) -> Utterance | None:
+        """O proximo item da fila, com a frase de espera se o modelo demorar."""
+        if (ate := self.esperaAte) is None:
+            return self.queue.get()
+        try:
+            return self.queue.get(timeout=max(0.0, ate - time.monotonic()))
+        except queue.Empty:
+            self.dizerEspera()
+            # Nada a tocar: volta ao comeco do laco, porque a resposta pode ter
+            # chegado durante a frase, e ja estar preparada.
+            return Utterance("", self.state.generation, sinal=())
+
+    def esperarBloco(self, fila: queue.Queue) -> Any:
+        """O proximo bloco de audio, com a frase de espera se a voz demorar."""
+        while (ate := self.esperaAte) is not None:
+            try:
+                return fila.get(timeout=max(0.0, ate - time.monotonic()))
+            except queue.Empty:
+                self.dizerEspera()
+        return fila.get()
+
+    def dizerEspera(self) -> None:
+        """Toca a frase de espera, uma vez por resposta.
+
+        Como o sinal, nao publica `SpeechStarted`: a face continua pensando, e o
+        microfone ja esta fechado desde que ela comecou a pensar.
+        """
+        with self.anuncio:
+            if self.esperaAte is None:
+                return
+            self.esperaAte = None
+            # Ha som saindo: quem quer reabrir o microfone precisa saber.
+            self.idle.clear()
+            with self.state.lock:
+                geracao = self.state.generation
+        try:
+            for chunk in self.espera.escolher():
+                self.sink.start(chunk.format)
+                for fatia in fatias(chunk):
+                    if not self.isCurrent(geracao):
+                        return
+                    # A resposta que chegar agora e sintetizada enquanto isto toca.
+                    self.adiantar(geracao)
+                    self.sink.write(fatia)
+                    self.tocou()
+        except SpeechError as exc:
+            self.falhou(exc, geracao)
+        except Exception:
+            logger.exception("a frase de espera falhou")
 
     def tocarSinal(self, chunks: tuple[SpeechChunk, ...]) -> None:
         """Toca um som pronto, sem anunciar fala.

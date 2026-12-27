@@ -412,6 +412,8 @@ class Application:
         """
         if self.ears is not None:
             self.ears.pausar()
+        # So depois da pausa: a frase de espera nao pode entrar no microfone.
+        self.speaker.esperarResposta()
         self.cancelarDestravamento()
         timer = threading.Timer(self.settings.llm.timeout + 15.0, self.voltarAEscutar)
         timer.daemon = True
@@ -426,6 +428,7 @@ class Application:
     def voltarAEscutar(self) -> None:
         """Fim do turno: a escuta volta e o proximo sinal fica liberado."""
         self.cancelarDestravamento()
+        self.speaker.desistirDaEspera()
         self.aviseiDoFim = False
         if self.ears is not None:
             self.ears.retomar()
@@ -439,6 +442,8 @@ class Application:
         pendente, o erro so marca o fim do turno, e quem abre e o
         `SpeechFinished` de sempre.
         """
+        if getattr(evento, "source", "") != "speech":
+            self.speaker.desistirDaEspera()  # antes de olhar se ha som saindo
         if self.speaker.waitUntilIdle(0):
             self.voltarAEscutar()
         elif isinstance(evento, ErrorOccurred) and evento.source != "speech":
