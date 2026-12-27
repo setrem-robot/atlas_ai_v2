@@ -149,6 +149,10 @@ class Insistencia:
         self.espera = min(espera * 2.0, ESPERA_MAXIMA_S)
         return espera
 
+    def recomecar(self) -> None:
+        """Uma placa entrou ou saiu: vale tentar depressa de novo."""
+        self.espera = ESPERA_INICIAL_S
+
     def conferir(self) -> None:
         """Se o som voltou a chegar, a próxima queda recomeça da espera curta."""
         if not self.chegouAudio:
@@ -340,8 +344,15 @@ class Microfone:
             # O que ficou na fila é de antes da queda: entregá-lo agora colaria
             # um pedaço de frase velha no começo da próxima.
             self.descartarPendentes()
-            time.sleep(espera)
+            if placas.aguardar(espera, self.dormir):
+                self.insistencia.recomecar()
+            if self.fechado:
+                return
             placas.refazer()
+
+    def dormir(self, segundos: float) -> bool:
+        time.sleep(segundos)
+        return self.fechado
 
     def descartarPendentes(self) -> None:
         with contextlib.suppress(queue.Empty):
@@ -463,8 +474,8 @@ class Microfone:
         ultimoBloco = time.monotonic()
 
         while not self.fechado:
-            if placas.pedido:
-                return  # a voz precisa da lista refeita: ver `atender`
+            if placas.chamando(olhar=not self.pausado):
+                return  # a lista precisa ser refeita: ver `atender`
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:

@@ -269,7 +269,9 @@ class VoskEars:
             # um pedaço de frase velha no começo da próxima.
             self.descartarPendentes()
             # E não um `sleep`: encerrar o robô não pode esperar 15 s por isto.
-            if self.fechado.wait(espera):
+            if placas.aguardar(espera, self.fechado.wait):
+                self.insistencia.recomecar()
+            if self.fechado.is_set():
                 return
             placas.refazer()
 
@@ -345,8 +347,8 @@ class VoskEars:
         """Alimenta o Vosk e entrega cada frase que ele fecha."""
         ultimoBloco = time.monotonic()
         while not self.fechado.is_set():
-            if placas.pedido:
-                return  # a voz precisa da lista refeita: ver `atender`
+            if placas.chamando(olhar=not self.pausado.is_set()):
+                return  # a lista precisa ser refeita: ver `atender`
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
