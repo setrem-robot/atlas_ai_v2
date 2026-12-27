@@ -18,6 +18,7 @@ from collections.abc import Iterator
 
 from roboteye.core.braveza import Braveza
 from roboteye.core.contas import responder as responderConta
+from roboteye.core.cumprimentos import responder as responderCumprimento
 from roboteye.core.events import (
     AssistantReply,
     ErrorOccurred,
@@ -347,6 +348,7 @@ class Assistant:
                 or responderConta(message)
                 or responderQuantidade(message)
                 or responderHora(message)
+                or responderCumprimento(message)
                 or self.piadas.responder(message, agora)
             )
         if pronta is not None:
