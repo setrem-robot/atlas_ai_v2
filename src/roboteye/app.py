@@ -345,6 +345,8 @@ class Application:
                         "ouvi %r, solto demais para ser pergunta; pedindo de novo", pergunta
                     )
                     conversa.abrir()
+                    # O "Oi?" ja estava armado desde o nome, e sairia em seguida.
+                    self.cancelarPergunta()
                     self.assistant.sayDirectly("Não entendi. Pode repetir?")
                     continue
                 logger.info("ouvi: %s", pergunta)
@@ -516,7 +518,7 @@ class Application:
     def dizerOi(self, frase: str) -> None:
         # A pergunta pode ter chegado enquanto o relogio corria; responder
         # "Oi?" por cima dela seria falar junto com quem perguntou.
-        if self.assistant.isBusy:
+        if self.assistant.isBusy or not self.speaker.waitUntilIdle(0):
             return
         if getattr(self.ears, "falando", False):
             self.perguntarSeFicouNoAr()  # ainda esta perguntando

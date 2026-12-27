@@ -156,7 +156,6 @@ def conversar(roteiro: list[str], *, ocupada: bool = False, falandoAlgo: bool = 
     app.aviseiDoFim = False
     app.nomeNoMeio = False
     app.escutar()
-    app.cancelarPergunta()
     return ouvindo, perguntas, ditas, app
 
 
@@ -175,6 +174,16 @@ class TestAplicacao:
         ouvindo, perguntas, *_ = conversar(["atlas", "que horas são"])
         assert ouvindo == [True, False]
         assert perguntas == ["que horas são"]
+
+    def testPedirDeNovoCancelaOOi(self) -> None:
+        *_, ditas, app = conversar(["NOME", "atlas aí"])
+        assert ditas == ["Não entendi. Pode repetir?"]
+        assert app.chamado is None, "diria Oi? logo depois"
+
+    def testOiNaoSaiPorCimaDaPropriaFala(self) -> None:
+        *_, ditas, app = conversar([], falandoAlgo=True)
+        app.dizerOi("Oi?")
+        assert ditas == []
 
     def testPareciaONomeENaoEraAFaceVolta(self) -> None:
         ouvindo, perguntas, _, app = conversar(["NOME", "atrás da porta"])
