@@ -146,10 +146,10 @@ class TestSpeaker:
         Juntar o que já está na fila também soa melhor: o motor entoa a passagem
         de uma frase para a outra em vez de produzir duas leituras coladas.
         """
-        speaker = makeSpeaker()
-        speaker.start()
+        speaker = makeSpeaker(start=False)
         speaker.say("Primeira frase.")
         speaker.say("Segunda frase.")
+        speaker.start()
 
         assert speaker.waitUntilIdle(timeout=5)
         assert engine.spoken == ["Primeira frase. Segunda frase."]
@@ -169,6 +169,30 @@ class TestSpeaker:
         assert speaker.waitUntilIdle(timeout=5)
 
         assert engine.spoken == ["Sozinha.", "Depois."]
+
+    def testSoAPrimeiraFraseDoTurnoNaoEsperaOLote(self, makeSpeaker, monkeypatch) -> None:
+        """Esperar 0,25 s pela segunda atrasava o começo de toda resposta no Pi."""
+        speaker = makeSpeaker(start=False)
+        esperou: list[bool] = []
+        batch = speaker.batch
+
+        def anotando(first: Utterance, *, esperar: bool = True) -> Utterance:
+            esperou.append(esperar)
+            return batch(first, esperar=esperar)
+
+        monkeypatch.setattr(speaker, "batch", anotando)
+        monkeypatch.setattr(speaker, "adiantar", lambda geracao: None)
+        speaker.start()
+        for fim in (speaker.endTurn, speaker.interrupt, speaker.endTurn):
+            speaker.say("Primeira.")
+            assert speaker.waitUntilIdle(5)
+            speaker.say("Segunda.")
+            assert speaker.waitUntilIdle(5)
+            fim()
+            speaker.idle.clear()
+            speaker.sinalizar(())  # so para o fim do turno ja ter passado
+            assert speaker.waitUntilIdle(5)
+        assert esperou == [False, True] * 3
 
     def testOLoteParaNoFimDoTurno(self, makeSpeaker, engine, recorder) -> None:
         """Duas respostas seguidas não podem virar uma fala só."""

@@ -52,6 +52,9 @@ MAX_BATCH_CHARS = 480
 #: Um quarto de segundo e barato no comeco (ninguem percebe) e paga caro em
 #: fluidez: duas frases numa sintese so sao lidas com a entoacao de quem fala,
 #: com a pausa e a respiracao no lugar, em vez de duas leituras emendadas.
+#:
+#: Nao vale para a primeira frase do turno: no modelo do Pi a segunda nunca chega
+#: nesse prazo, e ali ele so atrasava o comeco de toda resposta.
 ESPERA_LOTE_S = 0.25
 
 #: Quantos blocos de audio a sintese pode correr na frente do alto-falante.
@@ -229,6 +232,8 @@ class Speaker:
         #: Fins de turno pedidos e ainda nao anunciados. E o anuncio que reabre
         #: o microfone, entao nenhum pode se perder numa interrupcao.
         self.finsPendentes = 0
+        #: Se a proxima fala e a primeira de uma resposta.
+        self.comecoDoTurno = True
         #: Um anuncio de cada vez: um `SpeechStarted` atrasado, da frase que
         #: acabou de ser cortada, fecharia o microfone de novo sem volta.
         self.anuncio = threading.RLock()
@@ -344,6 +349,7 @@ class Speaker:
     def cortar(self) -> None:
         with self.state.lock:
             self.state.generation += 1
+        self.comecoDoTurno = True
 
         # O que estava preparado era da fala que acabou de ser cortada.
         self.pronto = None
@@ -439,7 +445,7 @@ class Speaker:
                 if item.sinal is not None:
                     self.tocarSinal(item.sinal)
                     continue
-                self.speak(self.batch(item))
+                self.speak(self.batch(item, esperar=not self.comecoDoTurno))
             except SpeechError as exc:
                 self.falhou(exc, item.generation)
             except Exception as exc:
@@ -481,6 +487,7 @@ class Speaker:
             if not self.isCurrent(item.generation):
                 return  # interrompido agora mesmo: `interrupt` ja anunciou
             self.finsPendentes = max(0, self.finsPendentes - 1)
+            self.comecoDoTurno = True
             if self.envelope is not None:
                 self.envelope.end()
             self.bus.publish(SpeechFinished())
@@ -645,6 +652,7 @@ class Speaker:
             if not self.isCurrent(item.generation):
                 return
             logger.info("falando: %s", truncate(item.text))
+            self.comecoDoTurno = False
             self.setSpeaking(True)
             self.bus.publish(SpeechStarted(text=item.text))
             if self.envelope is not None:
