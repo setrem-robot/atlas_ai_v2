@@ -508,14 +508,18 @@ class Speaker:
         def trabalhar() -> None:
             chunks: list[SpeechChunk] | None
             try:
-                chunks = list(
-                    synthesizePolished(
-                        self.engine,
-                        lote.text,
-                        language=self.language,
-                        polish=self.polish,
-                    )
-                )
+                chunks = []
+                for chunk in synthesizePolished(
+                    self.engine,
+                    lote.text,
+                    language=self.language,
+                    polish=self.polish,
+                ):
+                    # O locutor espera por esta thread: sintetizar ate o fim uma
+                    # fala interrompida atrasava a resposta nova e o encerramento.
+                    if not self.isCurrent(geracao):
+                        return
+                    chunks.append(chunk)
             except Exception as exc:
                 # Falhar aqui nao pode calar o robo. A fala volta ao laco
                 # principal sem audio, e ele a sintetiza do jeito de sempre —

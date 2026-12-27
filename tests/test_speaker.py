@@ -419,6 +419,39 @@ class TestSpeakerEncerramento:
         assert engine.closed
         assert sink.closed
 
+    def testInterromperParaASinteseAdiantada(self, sink, bus) -> None:
+        """O locutor espera por ela: a pergunta nova aguardava a fala velha.
+
+        E, ao fechar, uma sintese longa passava do prazo e a thread sobrava viva.
+        """
+        sintetizando = threading.Event()
+        blocos: list[int] = []
+
+        class MotorLento:
+            name = "lento"
+
+            def synthesize(self, text: str):
+                for n in range(300):
+                    blocos.append(n)
+                    sintetizando.set()
+                    time.sleep(0.01)
+                    yield SpeechChunk(audio=b"\x00\x00" * 10, format=FORMATO)
+
+            def warmUp(self) -> None: ...
+
+            def close(self) -> None: ...
+
+        speaker = Speaker(MotorLento(), sink, bus)
+        speaker.held.append(Utterance("frase longa", 0))
+        speaker.adiantar(0)
+        assert sintetizando.wait(5)
+        speaker.start()
+        speaker.close()
+
+        assert speaker.adiantando is not None
+        assert not speaker.adiantando.is_alive()
+        assert len(blocos) < 150, "sintetizou ate o fim uma fala que ninguem vai ouvir"
+
     def testCloseEIdempotente(self, engine, sink, bus) -> None:
         speaker = Speaker(engine, sink, bus)
         speaker.start()
