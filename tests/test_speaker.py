@@ -292,6 +292,30 @@ def testInterromperNaoLevaOSinalJunto(makeSpeaker, engine, sink) -> None:
     assert sink.stops == 1
 
 
+def testFalaQueEntraJuntoComOSinalAindaECortada(makeSpeaker, engine) -> None:
+    """A fala chega de outra thread bem quando o sinal olha se há silêncio."""
+    speaker = makeSpeaker(start=False)
+    falar = threading.Thread(target=speaker.say, args=("esta tem de ser cortada",))
+    olhar = speaker.idle.is_set
+
+    def olharDevagar() -> bool:
+        calado = olhar()
+        falar.start()
+        falar.join(0.2)
+        return calado
+
+    speaker.idle.is_set = olharDevagar
+    speaker.sinalizar((bloco(7),))
+    speaker.idle.is_set = olhar
+    falar.join()
+    speaker.interrupt()
+    speaker.start()
+    speaker.endTurn()
+    speaker.idle.clear()
+    assert speaker.waitUntilIdle(5)
+    assert engine.spoken == []
+
+
 class TestOSilencioSoValeQuandoAcabou:
     """Quem anuncia silencio precisa olhar os TRES lugares onde uma fala espera.
 

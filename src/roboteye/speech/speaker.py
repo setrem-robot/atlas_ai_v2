@@ -322,11 +322,12 @@ class Speaker:
         cleaned = cleanForSpeech(text)
         if not cleaned:
             return
+        # Tudo sob o mesmo cadeado de `sinalizar`: um sinal que entrasse no meio
+        # diria que nao ha fala na fila, e o `/parar` nao a cortaria.
         with self.state.lock:
-            generation = self.state.generation
-        self.idle.clear()
-        self.soSinal = False
-        self.queue.put(Utterance(cleaned, generation))
+            self.idle.clear()
+            self.soSinal = False
+            self.queue.put(Utterance(cleaned, self.state.generation))
 
     def sinalizar(self, chunks: tuple[SpeechChunk, ...]) -> None:
         """Toca um som curto que nao e fala (ver `speech/sinal.py`).
@@ -337,11 +338,10 @@ class Speaker:
         falando enquanto escuta.
         """
         with self.state.lock:
-            generation = self.state.generation
-        if self.idle.is_set():
-            self.soSinal = True
-        self.idle.clear()
-        self.queue.put(Utterance("", generation, sinal=chunks))
+            if self.idle.is_set():
+                self.soSinal = True
+            self.idle.clear()
+            self.queue.put(Utterance("", self.state.generation, sinal=chunks))
 
     def esperarResposta(self) -> None:
         """Ela comecou a pensar: se o som demorar, uma frase curta quebra o silencio."""
@@ -549,9 +549,10 @@ class Speaker:
         """
         if self.adiantando is not None and self.adiantando.is_alive():
             return  # a proxima fala esta sendo preparada, fora da fila
-        if self.queue.empty() and not self.held and self.pronto is None:
-            self.setSpeaking(False)
-            self.idle.set()
+        with self.state.lock:
+            if self.queue.empty() and not self.held and self.pronto is None:
+                self.state.speaking = False
+                self.idle.set()
 
     def tomarPreparada(self) -> tuple[Utterance, list[SpeechChunk] | None] | None:
         """A fala adiantada, se houver uma valida esperando."""
@@ -804,9 +805,9 @@ class Speaker:
                 return
             self.esperaAte = None
             # Ha som saindo: quem quer reabrir o microfone precisa saber.
-            self.idle.clear()
-            self.soSinal = False
             with self.state.lock:
+                self.idle.clear()
+                self.soSinal = False
                 geracao = self.state.generation
         try:
             for chunk in self.espera.escolher():
