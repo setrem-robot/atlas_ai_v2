@@ -61,15 +61,14 @@ import numpy as np
 from roboteye.hearing.base import HearingError, Transcricao
 from roboteye.hearing.microfone import (
     BLOCO,
-    CORTE_GRAVES_HZ,
     SEM_AUDIO_S,
     TAXA,
     CapturaParou,
     Insistencia,
-    PassaAlta,
     negociarTaxa,
     reduzir,
 )
+from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.placas import placas
 
@@ -140,6 +139,8 @@ class VoskEars:
         self.resolver = resolver
         self.geracao = placas.geracao
         self.insistencia = Insistencia()
+        self.vigia = VigiaDoZumbido()
+        self.aoTerZumbido: Callable[[], None] | None = None
         self.taxa = taxa
         #: Pede ao Vosk a confianca de cada palavra. Desligado ate ser medido no
         #: Pi com audio real: o custo cai no fechamento da frase.
@@ -222,6 +223,10 @@ class VoskEars:
         """Registra quem avisar quando o microfone falta e quando ele volta."""
         self.insistencia.aoMudar = callback
 
+    def aoOuvirZumbido(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar quando o microfone só entrega ruído da rede."""
+        self.aoTerZumbido = callback
+
     # -- escuta ------------------------------------------------------------
     def escutar(self) -> Iterator[Transcricao]:
         """Produz cada frase reconhecida, até ser fechado.
@@ -279,20 +284,24 @@ class VoskEars:
         """Uma sessão de captura, do `open` até o dispositivo parar."""
         from vosk import KaldiRecognizer
 
-        filtro = PassaAlta(CORTE_GRAVES_HZ, self.taxa)
+        filtro = FiltroDeRede(self.taxa)
 
         def alimentar(entrada, quadros, tempo, status) -> None:
             if status:
                 logger.debug("microfone reclamou: %s", status)
             self.insistencia.chegouAudio = True
+            bruto = reduzir(entrada[:, 0], fator)
+            # Também na pausa: parado, o filtro voltaria com um estalo de zumbido.
+            bloco = filtro.aplicar(bruto)
             # Descartar enquanto pausado é o que impede o robô de transcrever a
             # própria voz — e também esvazia a fila, para ele não processar, ao
             # retomar, tudo o que disse enquanto falava.
             if self.pausado.is_set():
                 self.nivel = 0.0
                 return
-            bloco = filtro.aplicar(reduzir(entrada[:, 0], fator))
-            # Depois do passa-alta: e o nivel da voz, nao do ronco da sala.
+            if self.vigia.medir(bruto, bloco, self.taxa) and self.aoTerZumbido is not None:
+                self.aoTerZumbido()
+            # Depois do filtro: e o nivel da voz, nao do ronco da sala.
             self.nivel = float(np.sqrt(np.mean(bloco * bloco))) if bloco.size else 0.0
             # Fila cheia significa que o reconhecimento ficou para trás; perder
             # um bloco (30 ms) é melhor que travar a captura do microfone, e o

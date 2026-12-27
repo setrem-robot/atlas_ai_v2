@@ -79,6 +79,10 @@ class AvisaDoMicrofone(Protocol):
         """Registra quem avisar. `None` desliga."""
         ...
 
+    def aoOuvirZumbido(self, callback: Callable[[], None] | None) -> None:
+        """Avisa quando ha microfone, e dele so vem ruido da rede eletrica."""
+        ...
+
 
 @runtime_checkable
 class AvisaAoFecharFrase(Protocol):

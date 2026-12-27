@@ -18,8 +18,11 @@ ERROS = {
 }
 ERRO_AO_RESPONDER = "Não consegui responder agora"
 
-#: Serve para a ida e para a volta: caiu para a voz reserva, ou voltou dela.
-AVISOS = {"speech": "Minha voz mudou um pouco"}
+AVISOS = {
+    # Serve para a ida e para a volta: caiu para a voz reserva, ou voltou dela.
+    "speech": "Minha voz mudou um pouco",
+    "hearing": "Meu microfone está com ruído",
+}
 
 #: O que pode estar desplugado (`ConexaoMudou.parte`).
 MICROFONE = "microfone"

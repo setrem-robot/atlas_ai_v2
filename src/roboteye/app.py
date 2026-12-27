@@ -279,6 +279,9 @@ class Application:
             ouvido.aoFecharFrase(self.avisarQueTermineiDeOuvir)
         if isinstance(ouvido, AvisaDoMicrofone):
             ouvido.aoMudarMicrofone(lambda ok: self.bus.publish(ConexaoMudou(MICROFONE, ok=ok)))
+            ouvido.aoOuvirZumbido(
+                lambda: self.bus.publish(Notice(message="microfone com zumbido", source="hearing"))
+            )
 
         self.ouvindo = threading.Thread(target=self.escutar, name="ouvidos", daemon=True)
         self.ouvindo.start()

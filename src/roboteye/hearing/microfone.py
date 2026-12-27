@@ -25,8 +25,8 @@ energia entre 20 e 150 Hz chegava a ser 40 vezes maior que a da banda da voz —
 zumbido da rede elétrica e do próprio dongle USB, não som da sala. Ele domina o
 RMS, e o efeito prático é que fala e silêncio medem exatamente igual (1,00x de
 separação): nenhum limiar consegue distinguir os dois, e o robô fica surdo com o
-microfone funcionando. Um passa-alta simples resolve, e de quebra limpa o que vai
-para o reconhecimento — nada abaixo de 150 Hz é voz.
+microfone funcionando. O filtro é o de `zumbido.py`, e de quebra ele limpa o que
+vai para o reconhecimento.
 
 **A placa manda na taxa.** O reconhecimento pede 16 kHz, e nem toda placa grava
 nessa taxa: a C-Media deste robô só faz 44,1 e 48 kHz. Normalmente o `plug` do
@@ -55,6 +55,7 @@ from collections.abc import Callable, Iterator
 import numpy as np
 
 from roboteye.hearing.base import HearingError
+from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.placas import placas
 
@@ -66,12 +67,6 @@ TAXA = 16000
 #: Tamanho do bloco lido do microfone: 30 ms. É a resolução com que o silêncio é
 #: medido, e o que define quão fino dá para cortar.
 BLOCO = 480
-
-#: Abaixo disto não há voz — só zumbido de rede, vibração de mesa e ruído do
-#: próprio conversor USB. A voz humana começa perto de 85 Hz nos graves, mas o
-#: que carrega a inteligibilidade (e o que o reconhecimento usa) mora acima de
-#: 300; cortar em 150 tira o zumbido inteiro sem tocar na fala.
-CORTE_GRAVES_HZ = 150.0
 
 #: Quantos blocos seguidos acima do limiar contam como "ainda falando".
 #:
@@ -228,39 +223,6 @@ def reduzir(bloco: np.ndarray, fator: int) -> np.ndarray:
     return bloco[:n].reshape(-1, fator).mean(axis=1)
 
 
-class PassaAlta:
-    """Filtro de primeira ordem, aplicado bloco a bloco.
-
-    Guarda o estado entre blocos porque o áudio chega em pedaços: reiniciar o
-    filtro a cada bloco produziria um degrau de 30 em 30 ms, que é exatamente o
-    tipo de coisa que o detector de fala leria como alguém falando.
-    """
-
-    def __init__(self, corteHz: float, taxa: int) -> None:
-        rc = 1.0 / (2.0 * np.pi * corteHz)
-        dt = 1.0 / taxa
-        self.a = rc / (rc + dt)
-        self.xAnterior = 0.0
-        self.yAnterior = 0.0
-
-    def aplicar(self, bloco: np.ndarray) -> np.ndarray:
-        # y[n] = a * (y[n-1] + x[n] - x[n-1]) — a forma padrão do passa-alta RC
-        # discreto. Em Python puro seria lento demais para 16 000 amostras por
-        # segundo; o `lfilter` do numpy não existe, então a recorrência vai num
-        # laço sobre o bloco, que a 480 amostras é barato.
-        a = self.a
-        saida = np.empty_like(bloco)
-        y = self.yAnterior
-        xAnt = self.xAnterior
-        for i, x in enumerate(bloco):
-            y = a * (y + x - xAnt)
-            xAnt = x
-            saida[i] = y
-        self.yAnterior = float(y)
-        self.xAnterior = float(xAnt)
-        return saida
-
-
 class Microfone:
     """Escuta e entrega um trecho de áudio por frase falada."""
 
@@ -298,7 +260,9 @@ class Microfone:
         #: Ver `AvisaAoFecharFrase` em `hearing/base.py`.
         self.callbackFimFrase: Callable[[], None] | None = None
 
-        self.filtro = PassaAlta(CORTE_GRAVES_HZ, TAXA)
+        self.filtro = FiltroDeRede(TAXA)
+        self.vigia = VigiaDoZumbido()
+        self.aoTerZumbido: Callable[[], None] | None = None
         self.blocos: queue.Queue[np.ndarray | None] = queue.Queue(maxsize=200)
         self.pausado = False
         self.fechado = False
@@ -375,14 +339,18 @@ class Microfone:
             if status:
                 logger.debug("microfone reclamou: %s", status)
             self.insistencia.chegouAudio = True
+            bloco = reduzir(entrada[:, 0], fator)
+            # O filtro entra aqui, antes de tudo: o mesmo áudio limpo é o que
+            # alimenta a medição de energia e o reconhecimento. E anda também na
+            # pausa: parado, a volta teria um estalo de zumbido.
+            limpo = self.filtro.aplicar(bloco)
             # Enquanto a Atlas fala, tudo o que chega é a própria voz dela.
             if self.pausado:
                 return
-            bloco = reduzir(entrada[:, 0], fator)
-            # O filtro entra aqui, antes de tudo: o mesmo áudio limpo é o que
-            # alimenta a medição de energia e o reconhecimento.
+            if self.vigia.medir(bloco, limpo, TAXA) and self.aoTerZumbido is not None:
+                self.aoTerZumbido()
             with contextlib.suppress(queue.Full):
-                self.blocos.put_nowait(self.filtro.aplicar(bloco))
+                self.blocos.put_nowait(limpo)
 
         with placas.usando():
             if self.resolver is not None and self.geracao != placas.geracao:

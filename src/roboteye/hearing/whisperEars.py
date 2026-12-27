@@ -63,6 +63,10 @@ class WhisperEars:
         """Registra quem avisar quando o microfone falta e quando ele volta."""
         self.microfone.insistencia.aoMudar = callback
 
+    def aoOuvirZumbido(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar quando o microfone só entrega ruído da rede."""
+        self.microfone.aoTerZumbido = callback
+
     # -- ciclo de vida -----------------------------------------------------
     def warmUp(self) -> None:
         """Carrega o modelo — segundos num cartao SD, pagos uma vez."""
