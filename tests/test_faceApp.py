@@ -24,6 +24,7 @@ import pygame
 from roboteye.config import FaceSettings
 from roboteye.core.events import (
     AssistantReply,
+    ConexaoMudou,
     ErrorOccurred,
     EventBus,
     ListeningChanged,
@@ -139,6 +140,47 @@ class TestFaceApp:
         assert len(face.caption) <= 45
         if frase:
             assert face.caption == frase
+
+    SEM_MIC = "Não consegui me conectar ao microfone"
+    SEM_CAIXA = "Não consegui me conectar à caixa de som"
+
+    @pytest.mark.parametrize(("parte", "frase"), [("microfone", SEM_MIC), ("caixa", SEM_CAIXA)])
+    def testFaltaApareceESomeQuandoReconecta(self, settings, bus, parte, frase) -> None:
+        face = FaceApp(settings, bus)
+        humor = face.animator.mood
+        face.apply(ConexaoMudou(parte, ok=False))
+        assert face.caption == frase
+        assert face.animator.mood is humor
+        face.apply(ConexaoMudou(parte, ok=True))
+        assert face.caption == ""
+
+    def testFaltandoOsDoisUmaFraseSoESobraOQueAindaFalta(self, settings, bus) -> None:
+        face = FaceApp(settings, bus)
+        face.apply(ConexaoMudou("microfone", ok=False))
+        face.apply(ConexaoMudou("caixa", ok=False))
+        assert "microfone" in face.caption and "caixa" in face.caption
+        face.apply(ConexaoMudou("microfone", ok=True))
+        assert face.caption == self.SEM_CAIXA
+
+    def testReconectarNaoApagaAResposta(self, settings, bus) -> None:
+        face = FaceApp(settings, bus)
+        face.apply(ConexaoMudou("caixa", ok=False))
+        face.apply(AssistantReply(text="São 14 alunos."))
+        face.apply(ConexaoMudou("caixa", ok=True))
+        assert face.caption == "São 14 alunos."
+        face.ageCaption(60.0)
+        assert face.caption == "", "voltou, não há o que dizer depois"
+
+    def testRespostaPorCimaDaFaltaNaoAEsconde(self, settings, bus) -> None:
+        """Sem caixa, a frase e a resposta chegam no mesmo quadro."""
+        face = FaceApp(settings, bus)
+        face.apply(ConexaoMudou("caixa", ok=False))
+        face.apply(AssistantReply(text="São 14 alunos."))
+        assert face.caption == "São 14 alunos."
+        face.ageCaption(60.0)
+        assert face.caption == self.SEM_CAIXA
+        face.ageCaption(60.0)
+        assert face.caption == "", "uma vez basta"
 
     def testXingamentoDeixaBravaEATerceiraViraMonstro(
         self, settings: FaceSettings, bus: EventBus

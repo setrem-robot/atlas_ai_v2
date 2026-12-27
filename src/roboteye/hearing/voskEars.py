@@ -140,7 +140,6 @@ class VoskEars:
         self.resolver = resolver
         self.geracao = placas.geracao
         self.insistencia = Insistencia()
-        self.callbackSemMicrofone: Callable[[str], None] | None = None
         self.taxa = taxa
         #: Pede ao Vosk a confianca de cada palavra. Desligado ate ser medido no
         #: Pi com audio real: o custo cai no fechamento da frase.
@@ -219,9 +218,9 @@ class VoskEars:
         """
         self.callbackFimFrase = callback
 
-    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
-        """Registra quem avisar, uma vez, se o robô ligou sem microfone."""
-        self.callbackSemMicrofone = callback
+    def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
+        """Registra quem avisar quando o microfone falta e quando ele volta."""
+        self.insistencia.aoMudar = callback
 
     # -- escuta ------------------------------------------------------------
     def escutar(self) -> Iterator[Transcricao]:
@@ -243,7 +242,6 @@ class VoskEars:
         except (ImportError, OSError) as exc:
             raise HearingError(f"escuta indisponivel: {exc}") from exc
 
-        primeira = True
         while not self.fechado.is_set():
             try:
                 yield from self.umaCaptura(sd)
@@ -256,12 +254,9 @@ class VoskEars:
             except HearingError as exc:
                 # A placa pode chegar depois: o robô liga sem ela e alguém a
                 # pluga. Desistir aqui o deixava surdo até reiniciar.
-                espera = self.insistencia.caiu(str(exc))
-                if primeira and self.callbackSemMicrofone is not None:
-                    self.callbackSemMicrofone(str(exc))
+                espera = self.insistencia.caiu(str(exc), abrindo=True)
             except Exception as exc:
                 espera = self.insistencia.caiu("falha inesperada na captura", erro=exc)
-            primeira = False
 
             if self.fechado.is_set():
                 return
@@ -356,6 +351,7 @@ class VoskEars:
                 # esse tempo como dispositivo morto reabriria o microfone toda
                 # vez que a Atlas falasse por mais de três segundos.
                 if self.pausado.is_set():
+                    self.insistencia.conferir()
                     ultimoBloco = time.monotonic()
                     continue
                 if time.monotonic() - ultimoBloco > SEM_AUDIO_S:

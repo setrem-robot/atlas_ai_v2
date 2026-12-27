@@ -279,12 +279,17 @@ def conversaDo(app: Any):
     neste projeto: quem monta as pecas e quem as conhece. `ConversaWeb` nao sabe
     o que e um `Assistant`, e o `Assistant` nao sabe que existe uma pagina.
     """
-    from roboteye.core.events import AssistantReply, ErrorOccurred
+    from roboteye.core.events import AssistantReply, ConexaoMudou, ErrorOccurred
+    from roboteye.core.frases import fraseDaFalta
     from roboteye.web.conversa import ConversaWeb
 
     conversa = ConversaWeb(app.assistant.submit)
     app.bus.subscribe(lambda e: conversa.anotar("atlas", e.text), eventType=AssistantReply)
     app.bus.subscribe(lambda e: conversa.anotar("erro", e.message), eventType=ErrorOccurred)
+    app.bus.subscribe(
+        lambda e: None if e.ok else conversa.anotar("erro", fraseDaFalta({e.parte})),
+        eventType=ConexaoMudou,
+    )
     return conversa
 
 

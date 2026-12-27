@@ -59,9 +59,9 @@ class WhisperEars:
         """Repassa ao microfone quem avisar quando uma frase fecha."""
         self.microfone.aoFecharFrase(callback)
 
-    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
-        """Registra quem avisar, uma vez, se o robo ligou sem microfone."""
-        self.microfone.callbackSemMicrofone = callback
+    def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
+        """Registra quem avisar quando o microfone falta e quando ele volta."""
+        self.microfone.insistencia.aoMudar = callback
 
     # -- ciclo de vida -----------------------------------------------------
     def warmUp(self) -> None:

@@ -33,14 +33,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from roboteye.core.events import ConexaoMudou, ErrorOccurred
 from roboteye.hearing import microfone as micMod
 from roboteye.hearing import voskEars as voskMod
 from roboteye.hearing.microfone import BLOCO, Microfone
 from roboteye.hearing.voskEars import VoskEars
 from roboteye.speech import placas as placasMod
 from roboteye.speech import player as playerMod
-from roboteye.speech.base import AudioFormat, SpeechError
+from roboteye.speech.base import AudioFormat, SemCaixa, SpeechError
 from roboteye.speech.player import AplaySink, SoundDeviceSink
+from roboteye.speech.speaker import Speaker
 
 FORMATO = AudioFormat(sampleRate=22050, channels=1, sampleWidth=2)
 
@@ -393,13 +395,13 @@ class TestPlacaQueChegaDepois:
                 ouvido.close()
 
         ouvido, esperas = voskComRelogio(monkeypatch, aoEsperar)
-        avisos: list[str] = []
-        ouvido.aoFicarSemMicrofone(avisos.append)
+        avisos: list[bool] = []
+        ouvido.aoMudarMicrofone(avisos.append)
         with caplog.at_level("INFO"):
             list(ouvido.escutar())
 
         assert esperas[:6] == [1.0, 2.0, 4.0, 8.0, 15.0, 15.0]
-        assert len(avisos) == 1, "a face avisa uma vez, não a cada tentativa"
+        assert avisos == [False, True], "a face avisa uma vez, não a cada tentativa"
         linhas = [r.getMessage() for r in caplog.records]
         assert sum("sigo tentando" in linha for linha in linhas) == 2, linhas
         assert sum("o microfone voltou" in linha for linha in linhas) == 1, linhas
@@ -615,6 +617,8 @@ class Robo:
         else:
             self.ouvido = Microfone(limiar=0.02, resolver=lambda: self.som.achar("mic"))
             captura, self.fechar = self.ouvido.frases, self.ouvido.fechar
+        self.avisos: list[bool] = []
+        self.ouvido.insistencia.aoMudar = self.avisos.append
         self.fio = threading.Thread(target=lambda: list(captura()), daemon=True)
         self.fio.start()
 
@@ -688,6 +692,81 @@ class TestPlugarComORoboLigado:
         antes = robo.som.varreduras
         time.sleep(1.0)  # vinte olhadas
         assert robo.som.varreduras == antes
+
+
+class TestDizOQueFaltaUmaVezEDizQueVoltou:
+    def testMicrofone(self, robo) -> None:
+        assert robo.ate(lambda: robo.avisos)
+        time.sleep(0.5)
+        assert robo.avisos == [False]
+        robo.som.plugadas[2] = "mic"
+        assert robo.ate(lambda: len(robo.avisos) == 2)
+        del robo.som.plugadas[2]
+        assert robo.ate(lambda: len(robo.avisos) == 3)
+        assert robo.avisos == [False, True, False]
+
+    def testMicrofoneQueSoEngasgouNaoViraAviso(self) -> None:
+        insistencia = micMod.Insistencia()
+        avisos: list[bool] = []
+        insistencia.aoMudar = avisos.append
+        insistencia.caiu("parou de entregar audio")
+        insistencia.chegouAudio = True
+        insistencia.conferir()
+        assert avisos == []
+
+    def testCaixaSemNinguemFalar(self, robo, engine, bus, recorder) -> None:
+        robo.som.plugadas = {2: "mic", 3: "caixa"}
+        assert robo.escuta()
+        with Speaker(engine, robo.sink, bus) as speaker:
+            playerMod.placas.aoMudar = speaker.conferirSaida
+            conexoes = lambda: [e.ok for e in recorder.ofType(ConexaoMudou)]  # noqa: E731
+
+            del robo.som.plugadas[3]
+            assert robo.ate(lambda: conexoes() == [False])
+            robo.som.plugadas[4] = "caixa"
+            assert robo.ate(lambda: conexoes() == [False, True])
+
+            time.sleep(0.5)
+            assert conexoes() == [False, True]
+            assert engine.spoken == [], "conferir a caixa não é falar"
+            assert recorder.ofType(ErrorOccurred) == []
+
+    def testCadaFraseSemCaixaNaoRepeteOAviso(self, makeSpeaker, sink, recorder, monkeypatch):
+        def semPlaca(formato: AudioFormat) -> None:
+            raise SemCaixa("PortAudio -9996")
+
+        speaker = makeSpeaker()
+        with monkeypatch.context() as m:
+            m.setattr(sink, "start", semPlaca)
+            for _ in range(4):
+                speaker.say("oi")
+                assert speaker.waitUntilIdle(5)
+        assert [e.ok for e in recorder.ofType(ConexaoMudou)] == [False]
+        assert recorder.ofType(ErrorOccurred) == []
+
+        speaker.say("oi")
+        assert speaker.waitUntilIdle(5)
+        assert [e.ok for e in recorder.ofType(ConexaoMudou)] == [False, True]
+
+    def testInterromperAFalaNaoPareceCaixaDesplugada(self, makeSpeaker, sink, recorder) -> None:
+        speaker = makeSpeaker()
+
+        def cortada(audio: bytes) -> None:
+            speaker.interrupt()
+            raise SemCaixa("stream abortado no meio do bloco")
+
+        sink.write = cortada
+        speaker.say("oi")
+        assert terminou(speaker)
+        assert recorder.ofType(ConexaoMudou) == []
+
+
+def terminou(speaker: Speaker) -> bool:
+    """A thread do locutor terminou o que estava fazendo e segue viva."""
+    speaker.queue.put(None)
+    assert speaker.thread is not None
+    speaker.thread.join(5)
+    return not speaker.thread.is_alive()
 
 
 def testOAcessoAosDispositivosContaComoMudanca(tmp_path, monkeypatch) -> None:

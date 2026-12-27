@@ -80,6 +80,9 @@ class Placas:
         self.pedido = False
         #: Pede a voz que solte a placa se estiver calada (ver `SoundDeviceSink`).
         self.soltarVoz: Callable[[], None] | None = None
+        #: Avisado depois da lista refeita porque uma placa entrou ou saiu.
+        self.aoMudar: Callable[[], None] | None = None
+        self.devoAvisar = False
 
     @contextlib.contextmanager
     def usando(self) -> Iterator[None]:
@@ -147,6 +150,7 @@ class Placas:
         atual = retrato()
         if atual != self.visto:
             self.mudouEm = agora
+            self.devoAvisar = True
         elif agora - self.mudouEm > RECENTE_S and agora - self.refeitaEm < SEM_MUDANCA_S:
             return False
 
@@ -174,6 +178,9 @@ class Placas:
             self.geracao += 1
             self.pedido = False
         logger.debug("lista de placas de som refeita")
+        if self.devoAvisar and self.aoMudar is not None:
+            self.devoAvisar = False
+            self.aoMudar()
         return True
 
 

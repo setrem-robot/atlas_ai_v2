@@ -15,12 +15,19 @@ from collections import deque
 from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 
-from roboteye.core.events import ErrorOccurred, EventBus, SpeechFinished, SpeechStarted
+from roboteye.core.events import (
+    ConexaoMudou,
+    ErrorOccurred,
+    EventBus,
+    SpeechFinished,
+    SpeechStarted,
+)
+from roboteye.core.frases import CAIXA
 from roboteye.core.humor import trechosDaRisada
 from roboteye.core.text import cleanForSpeech, truncate
 from roboteye.loggingSetup import getLogger
 from roboteye.speech import sinal
-from roboteye.speech.base import AudioFormat, SpeechChunk, SpeechError, TTSEngine
+from roboteye.speech.base import AudioFormat, SemCaixa, SpeechChunk, SpeechError, TTSEngine
 from roboteye.speech.envelope import SpeechEnvelope
 from roboteye.speech.player import AudioSink
 from roboteye.speech.polish import AudioPolish
@@ -223,6 +230,8 @@ class Speaker:
         self.adiantando: threading.Thread | None = None
         #: O ultimo erro logado. Sem placa de som, cada frase falha igual.
         self.ultimaFalha = ""
+        #: Se a tela ja sabe que falta a caixa de som.
+        self.semCaixa = False
 
     # -- ciclo de vida -----------------------------------------------------
     def start(self) -> None:
@@ -287,6 +296,15 @@ class Speaker:
             generation = self.state.generation
         self.idle.clear()
         self.queue.put(Utterance("", generation, sinal=chunks))
+
+    def conferirSaida(self) -> None:
+        """Toca um instante de silencio, so para saber se ha caixa de som.
+
+        Chamado quando uma placa entra ou sai: sem isto, a tela so descobriria na
+        proxima frase que a caixa sumiu, ou que voltou.
+        """
+        if self.thread is not None:
+            self.sinalizar(sinal.mudo())
 
     def endTurn(self) -> None:
         """Marca o fim de uma resposta: dispara `SpeechFinished` apos a ultima frase."""
@@ -376,8 +394,7 @@ class Speaker:
                 try:
                     self.speak(lote, chunks)
                 except SpeechError as exc:
-                    self.anotarFalha(exc)
-                    self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
+                    self.falhou(exc, lote.generation)
                 except Exception as exc:
                     # O adiantamento falhou e a frase foi sintetizada aqui de
                     # novo: sem este ramo, um erro que nao fosse `SpeechError`
@@ -410,8 +427,7 @@ class Speaker:
                     continue
                 self.speak(self.batch(item))
             except SpeechError as exc:
-                self.anotarFalha(exc)
-                self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
+                self.falhou(exc, item.generation)
             except Exception as exc:
                 logger.exception("erro inesperado no locutor")
                 self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
@@ -421,6 +437,24 @@ class Speaker:
         self.setSpeaking(False)
         self.idle.set()
         logger.debug("locutor encerrado")
+
+    def falhou(self, exc: SpeechError, geracao: int) -> None:
+        self.anotarFalha(exc)
+        if not isinstance(exc, SemCaixa):
+            self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
+        # Interrompida no meio de um bloco, a placa tambem reclama, e esta la.
+        elif not self.semCaixa and self.isCurrent(geracao):
+            self.semCaixa = True
+            self.bus.publish(ConexaoMudou(CAIXA, ok=False))
+
+    def tocou(self) -> None:
+        """Saiu som: se a voz tinha falhado, ela voltou."""
+        if self.ultimaFalha:
+            self.ultimaFalha = ""
+            logger.info("a voz voltou")
+        if self.semCaixa:
+            self.semCaixa = False
+            self.bus.publish(ConexaoMudou(CAIXA, ok=True))
 
     def anotarFalha(self, exc: SpeechError) -> None:
         """Poe a falha no log uma vez so, ate ela mudar ou a voz voltar."""
@@ -655,9 +689,7 @@ class Speaker:
             if self.envelope is not None:
                 self.envelope.feed(chunk.audio, chunk.format)
             self.sink.write(chunk.audio)
-            if self.ultimaFalha:
-                self.ultimaFalha = ""
-                logger.info("a voz voltou")
+            self.tocou()
 
     def tocarSinal(self, chunks: tuple[SpeechChunk, ...]) -> None:
         """Toca um som pronto, sem anunciar fala.
@@ -671,6 +703,7 @@ class Speaker:
         for chunk in chunks:
             self.sink.start(chunk.format)
             self.sink.write(chunk.audio)
+            self.tocou()
 
     def isCurrent(self, generation: int) -> bool:
         with self.state.lock:

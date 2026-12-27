@@ -15,6 +15,7 @@ from roboteye.config import LLMSettings, Settings, isArm
 from roboteye.core.assistant import Assistant
 from roboteye.core.controle import ControleRemoto
 from roboteye.core.events import (
+    ConexaoMudou,
     ErrorOccurred,
     Event,
     EventBus,
@@ -26,11 +27,12 @@ from roboteye.core.events import (
     SpeechStarted,
     ThinkingStarted,
 )
+from roboteye.core.frases import MICROFONE
 from roboteye.core.telemetriaConversa import PublicadorMqtt, TelemetriaConversa
 from roboteye.face.app import FaceApp
 from roboteye.hearing import (
     AvisaAoFecharFrase,
-    AvisaSemMicrofone,
+    AvisaDoMicrofone,
     HearingError,
     Ouvido,
     createEars,
@@ -46,6 +48,7 @@ from roboteye.speech import sinal
 from roboteye.speech.base import SpeechError
 from roboteye.speech.envelope import SpeechEnvelope
 from roboteye.speech.factory import createTtsEngine
+from roboteye.speech.placas import placas
 from roboteye.speech.player import createAudioSink
 from roboteye.speech.polish import AudioPolish
 from roboteye.speech.speaker import Speaker
@@ -124,6 +127,7 @@ class Application:
             language=settings.voice.language,
             polish=AudioPolish(gain=settings.voice.gain, trebleHz=settings.voice.trebleHz),
         )
+        placas.aoMudar = speaker.conferirSaida
         assistant = Assistant(
             llm=llm,
             memory=memory,
@@ -273,10 +277,8 @@ class Application:
         # desistido de esperar.
         if isinstance(ouvido, AvisaAoFecharFrase):
             ouvido.aoFecharFrase(self.avisarQueTermineiDeOuvir)
-        if isinstance(ouvido, AvisaSemMicrofone):
-            ouvido.aoFicarSemMicrofone(
-                lambda motivo: self.bus.publish(ErrorOccurred(message=motivo, source="hearing"))
-            )
+        if isinstance(ouvido, AvisaDoMicrofone):
+            ouvido.aoMudarMicrofone(lambda ok: self.bus.publish(ConexaoMudou(MICROFONE, ok=ok)))
 
         self.ouvindo = threading.Thread(target=self.escutar, name="ouvidos", daemon=True)
         self.ouvindo.start()
@@ -534,13 +536,15 @@ class Application:
         ler a persona (ver `OllamaClient.warm_up`), que e o custo que este
         projeto passou a pagar no arranque de proposito.
         """
-        self.start()
+        # A face primeiro: ela so guarda os avisos publicados depois de nascer, e
+        # a falta do microfone e dita uma vez so, as vezes ainda no arranque.
         face = FaceApp(
             self.settings.face,
             self.bus,
             envelope=self.envelope,
             hearingLevel=self.nivelDoOuvido,
         )
+        self.start()
         try:
             face.run()
         finally:
@@ -552,14 +556,13 @@ class Application:
             self.runChat()
             return
 
-        self.start()
-
         face = FaceApp(
             self.settings.face,
             self.bus,
             envelope=self.envelope,
             hearingLevel=self.nivelDoOuvido,
         )
+        self.start()
         console = ConsoleChat(self.assistant, self.bus)
 
         # Fechar a janela deve encerrar o chat, e vice-versa.

@@ -137,10 +137,24 @@ class Insistencia:
         #: Escrito pela thread do áudio: chegou som nesta abertura. Abrir não
         #: basta como prova, porque uma placa ruim abre e não entrega nada.
         self.chegouAudio = False
+        #: Avisado uma vez quando falta microfone, e outra quando ele volta.
+        self.aoMudar: Callable[[bool], None] | None = None
+        self.avisei = False
 
-    def caiu(self, motivo: str, *, erro: Exception | None = None) -> float:
-        """Anota uma falha e devolve quanto esperar antes da próxima tentativa."""
+    def avisar(self, ok: bool) -> None:
+        if self.avisei is ok and self.aoMudar is not None:
+            self.aoMudar(ok)
+        self.avisei = not ok
+
+    def caiu(self, motivo: str, *, erro: Exception | None = None, abrindo: bool = False) -> float:
+        """Anota uma falha e devolve quanto esperar antes da próxima tentativa.
+
+        `abrindo` diz que nem abriu. Um microfone que só engasgou volta na
+        tentativa seguinte, e por isso não merece aviso na tela.
+        """
         self.conferir()
+        if abrindo or self.caida:
+            self.avisar(False)
         self.chegouAudio = False
         nivel = logging.DEBUG if self.caida else logging.WARNING
         logger.log(nivel, "sem microfone (%s); sigo tentando", motivo, exc_info=erro)
@@ -158,6 +172,7 @@ class Insistencia:
         if not self.chegouAudio:
             return
         self.espera = ESPERA_INICIAL_S
+        self.avisar(True)
         if self.caida:
             self.caida = False
             logger.info("o microfone voltou")
@@ -264,8 +279,6 @@ class Microfone:
         self.resolver = resolver
         self.geracao = placas.geracao
         self.insistencia = Insistencia()
-        #: Avisado uma vez, se o robô ligou sem microfone.
-        self.callbackSemMicrofone: Callable[[str], None] | None = None
         #: Acima disto conta como fala. None faz medir a sala no arranque.
         self.limiar = limiar if limiar is not None else 0.0
         self.calibrar = limiar is None
@@ -319,7 +332,6 @@ class Microfone:
         except (ImportError, OSError) as exc:
             raise HearingError(f"microfone indisponivel: {exc}") from exc
 
-        primeira = True
         while not self.fechado:
             try:
                 yield from self.umaCaptura(sd)
@@ -332,12 +344,9 @@ class Microfone:
             except HearingError as exc:
                 # A placa pode chegar depois: o robô liga sem ela e alguém a
                 # pluga. Desistir aqui o deixava surdo até reiniciar.
-                espera = self.insistencia.caiu(str(exc))
-                if primeira and self.callbackSemMicrofone is not None:
-                    self.callbackSemMicrofone(str(exc))
+                espera = self.insistencia.caiu(str(exc), abrindo=True)
             except Exception as exc:
                 espera = self.insistencia.caiu("falha inesperada na captura", erro=exc)
-            primeira = False
 
             if self.fechado:
                 return
@@ -480,6 +489,7 @@ class Microfone:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
                 if self.pausado:
+                    self.insistencia.conferir()
                     # A Atlas está falando, e enquanto ela fala a captura
                     # descarta o que chega — é a própria voz dela. Não há bloco
                     # a esperar, então o relógio do vigia **não pode correr**:

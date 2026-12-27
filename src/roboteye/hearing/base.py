@@ -68,14 +68,14 @@ class Ouvido(Protocol):
 
 
 @runtime_checkable
-class AvisaSemMicrofone(Protocol):
-    """Ouvido que continua tentando quando o robo liga sem microfone.
+class AvisaDoMicrofone(Protocol):
+    """Ouvido que continua tentando quando falta microfone.
 
     Ele nao encerra a escuta, entao precisa de outro jeito de contar que falta
-    alguma coisa: avisa uma vez, e segue tentando.
+    alguma coisa: avisa `False` uma vez, segue tentando, e avisa `True` na volta.
     """
 
-    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
+    def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
         """Registra quem avisar. `None` desliga."""
         ...
 

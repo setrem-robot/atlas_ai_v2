@@ -332,24 +332,25 @@ class TestATaxaDaPlaca:
 
         assert 48000 in abertas, "não tentou a taxa que a placa aceita"
 
-    def testNenhumaTaxaUtilAvisaEmVezDeFicarCalado(self, monkeypatch) -> None:
+    def testNenhumaTaxaUtilAvisaEmVezDeFicarCalado(self, monkeypatch, caplog) -> None:
         sd, _ = self.sdFalso(aceitas=set())
         monkeypatch.setitem(sys.modules, "sounddevice", sd)
         monkeypatch.setitem(
             sys.modules, "vosk", types.SimpleNamespace(KaldiRecognizer=lambda *a: None)
         )
         ears = ouvido()
-        avisos: list[str] = []
+        avisos: list[bool] = []
 
-        def avisar(motivo: str) -> None:
-            avisos.append(motivo)
+        def avisar(ok: bool) -> None:
+            avisos.append(ok)
             ears.close()  # sem isto ele seguiria tentando, que é o certo no robô
 
-        ears.aoFicarSemMicrofone(avisar)
-        list(ears.escutar())
+        ears.aoMudarMicrofone(avisar)
+        with caplog.at_level("WARNING"):
+            list(ears.escutar())
 
-        assert len(avisos) == 1
-        assert "nenhuma taxa util" in avisos[0]
+        assert avisos == [False]
+        assert "nenhuma taxa util" in caplog.text
 
 
 class TestOModeloAusente:

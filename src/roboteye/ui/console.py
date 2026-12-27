@@ -11,6 +11,7 @@ import threading
 from roboteye.core.assistant import Assistant
 from roboteye.core.events import (
     AssistantReply,
+    ConexaoMudou,
     ErrorOccurred,
     Event,
     EventBus,
@@ -21,7 +22,7 @@ from roboteye.core.events import (
     ThinkingStarted,
     UserMessage,
 )
-from roboteye.core.frases import fraseDoAviso, fraseDoErro
+from roboteye.core.frases import fraseDaFalta, fraseDoAviso, fraseDoErro
 from roboteye.loggingSetup import getLogger
 
 logger = getLogger(__name__)
@@ -190,6 +191,8 @@ class ConsoleChat:
             # O motivo tecnico ja saiu no log, que aparece neste mesmo terminal.
             case ErrorOccurred(source=origem):
                 print(f"{ERROR_PREFIX}{fraseDoErro(origem)}")
+            case ConexaoMudou(parte=parte, ok=False):
+                print(f"{ERROR_PREFIX}{fraseDaFalta({parte})}")
             case Notice(source=origem):
                 if frase := fraseDoAviso(origem):
                     print(f"{NOTICE_PREFIX}{frase}")

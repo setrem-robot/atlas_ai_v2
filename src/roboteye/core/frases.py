@@ -8,6 +8,8 @@ falha, para nenhum texto de exceção ter caminho até a legenda.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 #: Por origem do `ErrorOccurred`. O que não estiver aqui (IA, assistente) é uma
 #: pergunta que ficou sem resposta.
 ERROS = {
@@ -18,6 +20,20 @@ ERRO_AO_RESPONDER = "Não consegui responder agora"
 
 #: Serve para a ida e para a volta: caiu para a voz reserva, ou voltou dela.
 AVISOS = {"speech": "Minha voz mudou um pouco"}
+
+#: O que pode estar desplugado (`ConexaoMudou.parte`).
+MICROFONE = "microfone"
+CAIXA = "caixa"
+FALTAS = {
+    frozenset({MICROFONE}): "Não consegui me conectar ao microfone",
+    frozenset({CAIXA}): "Não consegui me conectar à caixa de som",
+    frozenset({MICROFONE, CAIXA}): "Não consegui me conectar ao microfone nem à caixa de som",
+}
+
+
+def fraseDaFalta(partes: Collection[str]) -> str:
+    """Vazia quando não falta nada."""
+    return FALTAS.get(frozenset(partes), "")
 
 
 def fraseDoErro(origem: str) -> str:

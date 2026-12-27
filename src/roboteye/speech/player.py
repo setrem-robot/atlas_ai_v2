@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from roboteye.loggingSetup import getLogger
-from roboteye.speech.base import AudioFormat, SpeechError
+from roboteye.speech.base import AudioFormat, SemCaixa, SpeechError
 from roboteye.speech.devices import AUTO, resolverSaida
 from roboteye.speech.placas import placas
 
@@ -88,7 +88,7 @@ class SoundDeviceSink:
         try:
             import sounddevice as sd
         except (ImportError, OSError) as exc:  # pragma: no cover - depende do ambiente
-            raise SpeechError(f"sounddevice indisponivel: {exc}") from exc
+            raise SemCaixa(f"sounddevice indisponivel: {exc}") from exc
 
         if audioFormat.sampleWidth != 2:
             raise SpeechError(
@@ -100,13 +100,11 @@ class SoundDeviceSink:
         except Exception as exc:
             # A placa pode ter chegado depois do arranque (ver `placas.py`).
             if not placas.refazer(pedir=True):
-                raise SpeechError(f"nao foi possivel abrir o dispositivo de audio: {exc}") from exc
+                raise SemCaixa(f"nao foi possivel abrir o dispositivo de audio: {exc}") from exc
             try:
                 self.stream = self.abrir(sd, audioFormat)
             except Exception as outra:
-                raise SpeechError(
-                    f"nao foi possivel abrir o dispositivo de audio: {outra}"
-                ) from outra
+                raise SemCaixa(f"nao foi possivel abrir o dispositivo de audio: {outra}") from outra
 
         self.format = audioFormat
 
@@ -166,7 +164,7 @@ class SoundDeviceSink:
             # mesmo jeito, para sempre. O robô ficava mudo até alguém reiniciar
             # o serviço, sem nada além de um erro por frase no log.
             self.close()
-            raise SpeechError(f"a saida de audio falhou: {exc}") from exc
+            raise SemCaixa(f"a saida de audio falhou: {exc}") from exc
 
     def stop(self) -> None:
         with self.fechando:
@@ -237,7 +235,7 @@ class AplaySink:
         try:
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE)
         except OSError as exc:
-            raise SpeechError(f"nao foi possivel iniciar o aplay: {exc}") from exc
+            raise SemCaixa(f"nao foi possivel iniciar o aplay: {exc}") from exc
 
         self.format = audioFormat
 
@@ -252,7 +250,7 @@ class AplaySink:
             # morto, `start()` acha que ainda há um `aplay` de pé e a voz não
             # volta nunca mais.
             self.close()
-            raise SpeechError(f"aplay encerrou durante a reproducao: {exc}") from exc
+            raise SemCaixa(f"aplay encerrou durante a reproducao: {exc}") from exc
 
     def stop(self) -> None:
         # aplay nao permite descartar o buffer: reiniciamos o processo.

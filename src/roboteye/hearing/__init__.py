@@ -2,7 +2,7 @@
 
 from roboteye.hearing.base import (
     AvisaAoFecharFrase,
-    AvisaSemMicrofone,
+    AvisaDoMicrofone,
     HearingError,
     Ouvido,
     Transcricao,
@@ -12,7 +12,7 @@ from roboteye.hearing.gatilho import dirigidoAoRobo
 
 __all__ = [
     "AvisaAoFecharFrase",
-    "AvisaSemMicrofone",
+    "AvisaDoMicrofone",
     "HearingError",
     "Ouvido",
     "Transcricao",

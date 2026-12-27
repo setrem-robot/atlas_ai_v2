@@ -21,9 +21,11 @@ testes cercam.
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
+from roboteye import app as appMod
 from roboteye.app import Application
 from roboteye.core.events import (
     ErrorOccurred,
@@ -58,6 +60,33 @@ class OuvidoFalso:
     def warmUp(self) -> None: ...
 
     def close(self) -> None: ...
+
+
+@pytest.mark.parametrize("modo", ["runFace", "runInteractive"])
+def testAFaceNasceAntesDosAvisosDoArranque(monkeypatch, modo) -> None:
+    """A falta do microfone sai uma vez: dita antes da face, ninguém a veria."""
+    ordem: list[str] = []
+
+    class Face:
+        def __init__(self, *_, **__) -> None:
+            ordem.append("face")
+
+        def run(self) -> None: ...
+
+    console = SimpleNamespace(startBackground=lambda: None, stop=lambda: None)
+    monkeypatch.setattr(appMod, "FaceApp", Face)
+    monkeypatch.setattr(appMod, "ConsoleChat", lambda *_: console)
+    robo = SimpleNamespace(
+        settings=SimpleNamespace(face=SimpleNamespace(enabled=True)),
+        bus=EventBus(),
+        envelope=None,
+        assistant=None,
+        nivelDoOuvido=None,
+        start=lambda: ordem.append("arranque"),
+        shutdown=lambda: None,
+    )
+    getattr(Application, modo)(robo)
+    assert ordem == ["face", "arranque"]
 
 
 class LocutorFalso:

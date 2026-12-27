@@ -125,6 +125,20 @@ class Notice(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class ConexaoMudou(Event):
+    """O microfone ou a caixa de som sumiu, ou voltou.
+
+    Sai uma vez em cada sentido, por mais que o robo siga tentando. Nao e um
+    `ErrorOccurred`: nao encerra turno nenhum, e a tela precisa da volta para
+    tirar a frase.
+    """
+
+    #: `MICROFONE` ou `CAIXA`, de `core/frases.py`.
+    parte: str
+    ok: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Shutdown(Event):
     """Pedido de encerramento da aplicacao."""
 
