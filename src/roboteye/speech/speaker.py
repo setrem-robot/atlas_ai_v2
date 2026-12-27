@@ -247,7 +247,6 @@ class Speaker:
         #: Quantas perguntas ela ja comecou a pensar. O fim de turno que traz um
         #: numero antigo e o de uma resposta que outra pergunta ja atropelou.
         self.turno = 0
-        self.turnoDoFim = 0
         #: Se a proxima fala e a primeira de uma resposta.
         self.comecoDoTurno = True
         #: Quando o silencio de quem espera a resposta fica longo demais. `None`:
@@ -380,7 +379,6 @@ class Speaker:
             with self.state.lock:
                 generation = self.state.generation
             self.finsPendentes += 1
-            self.turnoDoFim = self.turno
             self.queue.put(Utterance("", generation, endOfTurn=True, turno=self.turno))
 
     def interrupt(self) -> None:
@@ -399,11 +397,9 @@ class Speaker:
             self.cortar()
             if self.finsPendentes:
                 self.finsPendentes = 0
-                pensando = self.turnoDoFim != self.turno
-                if pensando:
-                    self.armarEspera()
-                    self.sinalizar(())  # acorda o locutor, para ele ver o prazo
-                self.bus.publish(SpeechFinished(pensando=pensando))
+                # Mesmo que ela ja pense em outra: quem chama esta cancelando tudo,
+                # e uma pergunta nova fecha o microfone e arma a propria espera.
+                self.bus.publish(SpeechFinished())
 
     def cortar(self) -> None:
         with self.state.lock:

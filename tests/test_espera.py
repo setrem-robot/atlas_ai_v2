@@ -160,16 +160,17 @@ def testFimDaRespostaVelhaNaoEncerraAEsperaDaNova(cena, recorder) -> None:
     assert [e.pensando for e in recorder.ofType(SpeechFinished)] == [True, False]
 
 
-def testPararAVelhaEnquantoPensaNaNovaTambemMantemAEspera(cena, recorder) -> None:
+def testPararEnquantoPensaNaNovaCancelaAEspera(cena, recorder) -> None:
+    """O /parar cala tudo: "Hmm, deixa eu ver" depois dele parece desobediência."""
     locutor, _, _, ditas = cena
     locutor.esperarResposta()
     locutor.say("A resposta velha.")
     locutor.endTurn()
     locutor.esperarResposta()
     locutor.interrupt()
-    assert [e.pensando for e in recorder.ofType(SpeechFinished)] == [True]
+    assert [e.pensando for e in recorder.ofType(SpeechFinished)] == [False], "a face e o microfone"
     time.sleep(PRAZO * 2)
-    assert len(ditas) == 1
+    assert ditas == []
 
 
 def testNaoRepeteAAnterior() -> None:
