@@ -253,6 +253,10 @@ class SomFalso(types.ModuleType):
         self.abertos = 0
         self.varreduras = 0
         self.iniciado = True
+        #: Refizeram a lista com um stream aberto: no robô, derruba o processo.
+        self.derrubado = False
+        #: Alguém está com o microfone aberto, e não só negociando a taxa.
+        self.capturando = threading.Event()
         #: Quantas vezes o PortAudio ainda vai recusar iniciar.
         self.recusas = 0
         #: Quantos blocos cada abertura entrega antes de a placa emudecer.
@@ -269,6 +273,8 @@ class SomFalso(types.ModuleType):
                 som.ultimo = self
 
             def __enter__(self):
+                if self.callback:
+                    som.capturando.set()
                 for _ in range(som.blocosPorAbertura if self.callback else 0):
                     self.callback(np.zeros((self.tamanho, 1), dtype=np.float32), 0, None, None)
                 return self
@@ -289,7 +295,7 @@ class SomFalso(types.ModuleType):
         self.InputStream = self.RawOutputStream = Stream
 
     def _terminate(self) -> None:
-        assert self.abertos == 0, "refazer a lista com um stream aberto derruba o processo"
+        self.derrubado = self.derrubado or self.abertos > 0
         if not self.iniciado:
             raise OSError("PortAudio not initialized")
         self.iniciado = False
@@ -333,6 +339,27 @@ def voskComRelogio(monkeypatch, aoEsperar) -> tuple[VoskEars, list[float]]:
 
     monkeypatch.setattr(ouvido.fechado, "wait", esperar)
     return ouvido, esperas
+
+
+@pytest.fixture(params=["vosk", "whisper"])
+def escutando(request, som, monkeypatch):
+    """Um microfone aberto na thread dele, como no robô."""
+    som.plugada = som.listada = True
+    if request.param == "vosk":
+        ouvido, _ = voskComRelogio(monkeypatch, lambda *_: None)
+        monkeypatch.setattr(voskMod, "SEM_AUDIO_S", 60.0)
+        captura, fechar = ouvido.escutar, ouvido.close
+    else:
+        ouvido = Microfone(limiar=0.02)
+        monkeypatch.setattr(micMod, "SEM_AUDIO_S", 60.0)
+        captura, fechar = ouvido.frases, ouvido.fechar
+    fio = threading.Thread(target=lambda: list(captura()), daemon=True)
+    fio.start()
+    assert som.capturando.wait(5)
+    yield ouvido
+    fechar()
+    fio.join(5)
+    assert not fio.is_alive()
 
 
 class TestPlacaQueChegaDepois:
@@ -421,10 +448,16 @@ class TestPlacaQueChegaDepois:
         sink.start(FORMATO)
         with sink.tocando:  # no meio de um `write`
             assert not playerMod.placas.refazer()
+        assert not som.derrubado
 
         assert playerMod.placas.refazer(), "calada, ela solta a placa"
         sink.write(b"\x01\x02")
         assert bytes(som.ultimo.escrito) == b"\x01\x02", "e a reabre sozinha ao falar"
+
+    def testAVozNaoRefazAListaComOMicrofoneAberto(self, som, escutando) -> None:
+        assert not playerMod.placas.refazer()
+        assert som.varreduras == 0
+        assert not som.derrubado
 
     def testSemMudancaNaoFicaRefazendoALista(self, som, monkeypatch) -> None:
         agora = [1000.0]
