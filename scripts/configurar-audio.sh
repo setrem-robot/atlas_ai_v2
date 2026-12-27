@@ -27,9 +27,10 @@ PROC_ASOUND="${ROBOTEYE_PROC_ASOUND:-/proc/asound}"
 #: Volume de saída. 85% dá volume de sala sem entrar na parte distorcida do fim
 #: do curso destas placas.
 VOLUME_SAIDA=85
-#: Ganho de captura. Estas placas chegam em 0 (mudas); ~80% é o que põe a fala
-#: normal numa faixa que o reconhecimento entende sem estourar.
-GANHO_MIC=80
+#: Ganho de captura. Estas placas chegam em 0 (mudas). Era 80%, e estourava:
+#: medido no robô, com o zumbido da rede junto, 19% das amostras batiam no topo
+#: e nenhum filtro devolve a voz cortada ali. Em 50% nenhuma bate.
+GANHO_MIC=50
 
 CARD=""
 USAR_HDMI=false
