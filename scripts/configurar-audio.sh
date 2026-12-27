@@ -21,7 +21,9 @@
 
 set -uo pipefail
 
-ALSA_CONF=/etc/asound.conf
+# As duas variáveis existem para os testes; no robô ficam no padrão.
+ALSA_CONF="${ROBOTEYE_ASOUND_CONF:-/etc/asound.conf}"
+PROC_ASOUND="${ROBOTEYE_PROC_ASOUND:-/proc/asound}"
 #: Volume de saída. 85% dá volume de sala sem entrar na parte distorcida do fim
 #: do curso destas placas.
 VOLUME_SAIDA=85
@@ -57,11 +59,15 @@ mostrar() {
 
 if [[ "${SO_MOSTRAR}" == true ]]; then
     mostrar
-    echo "Saída do sistema hoje: $(grep -A1 'pcm.!default' "${ALSA_CONF}" 2>/dev/null | grep -o 'hw:[0-9],[0-9]' || echo 'padrão do ALSA')"
+    # A saída é a primeira placa do arquivo e o microfone a segunda, pelo nome
+    # (hw:CARD=Device,DEV=0) ou, em arquivo antigo, pelo número (hw:2,0).
+    mapfile -t EM_USO < <(sed -nE 's/^ *(slave\.)?pcm "(hw:[^"]+)".*/\2/p' "${ALSA_CONF}" 2>/dev/null)
+    echo "Saída do sistema hoje: ${EM_USO[0]:-padrão do ALSA}"
+    echo "Microfone do sistema hoje: ${EM_USO[1]:-${EM_USO[0]:-padrão do ALSA}}"
     exit 0
 fi
 
-[[ $EUID -eq 0 ]] || fail "rode com sudo (este script escreve em ${ALSA_CONF})"
+[[ $EUID -eq 0 || -n "${ROBOTEYE_ASOUND_CONF:-}" ]] || fail "rode com sudo (este script escreve em ${ALSA_CONF})"
 
 # --- qual placa -------------------------------------------------------------
 # Uma placa USB plugada é uma escolha deliberada de quem montou o robô; o HDMI
@@ -78,13 +84,35 @@ else
     log "usando a placa ${CARD}: $(aplay -l 2>/dev/null | grep -E "^card ${CARD}" | head -1 | sed -E 's/.*\[([^]]+)\].*/\1/')"
 fi
 
+# O microfone pode ser outra placa: caixa de som num dongle e microfone USB à
+# parte, ou som pelo HDMI. Só se procura outra quando a da saída não grava.
+CARD_MIC="${CARD}"
+GRAVAM="$(arecord -l 2>/dev/null | grep -E "^card")"
+if ! grep -qE "^card ${CARD}:" <<<"${GRAVAM}"; then
+    OUTRA="$({ grep -i usb <<<"${GRAVAM}"; echo "${GRAVAM}"; } | sed -nE '1s/^card ([0-9]+).*/\1/p')"
+    if [[ -n "${OUTRA}" ]]; then
+        CARD_MIC="${OUTRA}"
+        log "a placa ${CARD} não grava; microfone na placa ${CARD_MIC}"
+    else
+        warn "nenhum microfone encontrado; a Atlas vai falar, mas não ouvir"
+    fi
+fi
+
 # O número da placa é do boot atual; o nome é da placa. Escrever o nome é o que
 # faz esta configuração sobreviver a uma reinicialização que renumere as placas
 # — coisa que já aconteceu neste robô, e que se manifesta como "o som sumiu
 # sozinho" na manhã seguinte.
-NOME_PLACA="$(sed -nE "s/^ *${CARD} \[([^ ]+) *\].*/\1/p" /proc/asound/cards | head -1)"
+nome_da_placa() { sed -nE "s/^ *$1 \[([^ ]+) *\].*/\1/p" "${PROC_ASOUND}/cards" | head -1; }
+alvo() {
+    local nome
+    nome="$(nome_da_placa "$1")"
+    if [[ -n "${nome}" ]]; then echo "hw:CARD=${nome},DEV=0"; else echo "hw:$1,0"; fi
+}
+ALVO="$(alvo "${CARD}")"
+ALVO_MIC="$(alvo "${CARD_MIC}")"
+
+NOME_PLACA="$(nome_da_placa "${CARD}")"
 if [[ -n "${NOME_PLACA}" ]]; then
-    ALVO="hw:CARD=${NOME_PLACA},DEV=0"
     # O `ctl` (mixer) precisa da mesma proteção que o `pcm`, e por muito tempo
     # não teve: o áudio era escrito pelo nome e o mixer pelo número. Achado no
     # robô de produção com a placa USB em `card 0` e o arquivo dizendo `card 2`,
@@ -95,7 +123,6 @@ if [[ -n "${NOME_PLACA}" ]]; then
     CTL_CARD="\"${NOME_PLACA}\""
     log "identificada pelo nome (${NOME_PLACA}), imune a renumeração"
 else
-    ALVO="hw:${CARD},0"
     CTL_CARD="${CARD}"
     warn "não achei o nome da placa; usando o número, que pode mudar no reboot"
 fi
@@ -107,10 +134,10 @@ fi
 # fica o 2/1 de sempre.
 canais() {
     awk -v secao="$1:" '$0 == secao { achou = 1 } achou && /Channels:/ { print $2; exit }' \
-        "/proc/asound/card${CARD}/stream0" 2>/dev/null
+        "${PROC_ASOUND}/card$2/stream0" 2>/dev/null
 }
-CANAIS_SAIDA="$(canais Playback)"; CANAIS_SAIDA="${CANAIS_SAIDA:-2}"
-CANAIS_ENTRADA="$(canais Capture)"; CANAIS_ENTRADA="${CANAIS_ENTRADA:-1}"
+CANAIS_SAIDA="$(canais Playback "${CARD}")"; CANAIS_SAIDA="${CANAIS_SAIDA:-2}"
+CANAIS_ENTRADA="$(canais Capture "${CARD_MIC}")"; CANAIS_ENTRADA="${CANAIS_ENTRADA:-1}"
 log "canais: ${CANAIS_SAIDA} de saída, ${CANAIS_ENTRADA} de entrada"
 
 # --- escrever o padrão do sistema -------------------------------------------
@@ -185,7 +212,7 @@ pcm.roboteye_dsnoop {
     ipc_key 3022
     ipc_perm 0666
     slave {
-        pcm "${ALVO}"
+        pcm "${ALVO_MIC}"
         rate 48000
         channels ${CANAIS_ENTRADA}
         period_size 1024
@@ -198,27 +225,27 @@ ctl.!default {
     card ${CTL_CARD}
 }
 EOF
-log "${ALSA_CONF}: saída e microfone compartilhados em ${ALVO}"
+log "${ALSA_CONF}: saída em ${ALVO}, microfone em ${ALVO_MIC}"
 
 # --- volumes ----------------------------------------------------------------
 # Nomes de controle variam entre placas; tentar vários e ignorar o que não
 # existir é mais simples (e mais honesto) do que mapear cada modelo.
 subir() {
-    local controle="$1" valor="$2" tipo="$3"
-    amixer -c "${CARD}" sset "${controle}" "${valor}%" ${tipo} >/dev/null 2>&1 && \
+    local controle="$1" valor="$2" tipo="$3" placa="$4"
+    amixer -c "${placa}" sset "${controle}" "${valor}%" ${tipo} >/dev/null 2>&1 && \
         log "${controle}: ${valor}%"
 }
 
 for controle in Speaker PCM Master Headphone; do
-    subir "${controle}" "${VOLUME_SAIDA}" unmute
+    subir "${controle}" "${VOLUME_SAIDA}" unmute "${CARD}"
 done
 for controle in Mic Capture; do
-    subir "${controle}" "${GANHO_MIC}" cap
+    subir "${controle}" "${GANHO_MIC}" cap "${CARD_MIC}"
 done
 
 # O "Auto Gain Control" destas placas bombeia o ruído de fundo entre as frases,
 # o que atrapalha justamente o reconhecimento de fala que ele deveria ajudar.
-amixer -c "${CARD}" sset "Auto Gain Control" off >/dev/null 2>&1 && \
+amixer -c "${CARD_MIC}" sset "Auto Gain Control" off >/dev/null 2>&1 && \
     log "Auto Gain Control: desligado"
 
 # Guarda os níveis para o próximo arranque; sem isso, tudo volta ao padrão da
