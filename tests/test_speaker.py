@@ -346,6 +346,70 @@ class TestAntecipacao:
         assert engine.spoken[-1] == "a seguinte"
 
 
+class SaidaQueSegura:
+    """Uma placa que so termina de tocar quando mandam, ou quando e cortada."""
+
+    name = "segura"
+
+    def __init__(self) -> None:
+        self.tocando = threading.Event()
+        self.cortada = threading.Event()
+
+    def start(self, audioFormat) -> None: ...
+
+    def write(self, audio: bytes) -> None:
+        self.tocando.set()
+        assert self.cortada.wait(5)
+
+    def stop(self) -> None:
+        self.cortada.set()
+
+    def close(self) -> None: ...
+
+
+class TestInterromperDevolveAEscuta:
+    """C-02: quem reabre o microfone e o `SpeechFinished`."""
+
+    def falando(self, engine, bus, *, respostaPronta: bool) -> Speaker:
+        speaker = Speaker(engine, SaidaQueSegura(), bus)
+        speaker.start()
+        speaker.say("uma piada comprida")
+        if respostaPronta:
+            speaker.endTurn()
+        assert speaker.sink.tocando.wait(5)
+        return speaker
+
+    def testRespostaProntaCortadaAnunciaOFim(self, engine, bus, recorder) -> None:
+        speaker = self.falando(engine, bus, respostaPronta=True)
+        speaker.interrupt()
+        # Na hora, e antes de qualquer coisa que venha depois: numa pergunta
+        # nova, o `ThinkingStarted` tem de encontrar o microfone ja devolvido.
+        assert recorder.typeNames() == ["SpeechStarted", "SpeechFinished"]
+        speaker.close()
+        assert recorder.typeNames() == ["SpeechStarted", "SpeechFinished"], "uma vez so"
+
+    def testComOModeloEscrevendoOFimVemDoAssistente(self, engine, bus, recorder) -> None:
+        speaker = self.falando(engine, bus, respostaPronta=False)
+        speaker.interrupt()
+        assert recorder.ofType(SpeechFinished) == []
+        speaker.endTurn()
+        assert recorder.waitFor(SpeechFinished)
+        speaker.close()
+
+    def testFraseCortadaAntesDeComecarNaoFechaOMicrofone(self, engine, bus, recorder) -> None:
+        """O locutor ja a tinha tirado da fila quando a interrupcao chegou."""
+        speaker = Speaker(engine, SaidaQueSegura(), bus)
+        velha = Utterance("tarde demais", speaker.state.generation)
+        speaker.endTurn()
+        speaker.interrupt()
+        speaker.speak(velha)
+        assert recorder.typeNames() == ["SpeechFinished"]
+
+    def testPararSemNadaTocandoNaoAnunciaNada(self, engine, bus, recorder) -> None:
+        Speaker(engine, SaidaQueSegura(), bus).interrupt()
+        assert recorder.events == []
+
+
 class TestSpeakerEncerramento:
     def testCloseLiberaRecursos(self, engine, sink, bus) -> None:
         speaker = Speaker(engine, sink, bus)
