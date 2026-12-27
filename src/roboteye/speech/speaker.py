@@ -61,6 +61,20 @@ ESPERA_LOTE_S = 0.25
 #: minutos de audio parados na memoria.
 BLOCOS_ADIANTE = 4
 
+#: De quanto em quanto audio a fala e entregue a placa.
+#:
+#: O Piper devolve a frase inteira num bloco, e escreve-lo de uma vez prendia o
+#: locutor ate quase o fim dela: a frase seguinte, que chegou no meio, so
+#: comecava a ser sintetizada no silencio depois.
+FATIA_S = 0.1
+
+
+def fatias(chunk: SpeechChunk) -> Iterator[bytes]:
+    quadro = chunk.format.channels * chunk.format.sampleWidth
+    passo = max(1, int(FATIA_S * chunk.format.sampleRate)) * quadro
+    for inicio in range(0, len(chunk.audio), passo):
+        yield chunk.audio[inicio : inicio + passo]
+
 
 def antecipar(
     blocos: Iterable[SpeechChunk], *, limite: int = BLOCOS_ADIANTE
@@ -675,21 +689,25 @@ class Speaker:
                         "TTS: primeiro audio em %.0f ms", (time.monotonic() - inicio) * 1000.0
                     )
 
-            # A cada bloco, e nao so no comeco: quando esta fala arranca, o
-            # modelo em geral **ainda nao escreveu** a proxima, entao tentar uma
-            # vez so nunca encontrava nada na fila. Tentando enquanto o
-            # alto-falante trabalha, a sintese seguinte comeca no instante em
-            # que a frase fica pronta. As guardas de `_adiantar` fazem disto uma
-            # comparacao barata nas outras vezes.
-            self.adiantar(item.generation)
             self.sink.start(chunk.format)
             # O medidor e alimentado antes da escrita: `write` bloqueia ate o
             # bloco caber no buffer, e medir depois disso jogaria o envelope
             # para tras justamente nos trechos longos.
             if self.envelope is not None:
                 self.envelope.feed(chunk.audio, chunk.format)
-            self.sink.write(chunk.audio)
-            self.tocou()
+            for fatia in fatias(chunk):
+                if not self.isCurrent(item.generation):
+                    logger.debug("fala abortada no meio do audio")
+                    return
+                # A cada fatia, e nao so no comeco: quando esta fala arranca, o
+                # modelo em geral **ainda nao escreveu** a proxima, entao tentar
+                # uma vez so nunca encontrava nada na fila. Tentando enquanto o
+                # alto-falante trabalha, a sintese seguinte comeca no instante em
+                # que a frase fica pronta. As guardas de `adiantar` fazem disto
+                # uma comparacao barata nas outras vezes.
+                self.adiantar(item.generation)
+                self.sink.write(fatia)
+                self.tocou()
 
     def tocarSinal(self, chunks: tuple[SpeechChunk, ...]) -> None:
         """Toca um som pronto, sem anunciar fala.

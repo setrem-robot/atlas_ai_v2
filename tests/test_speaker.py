@@ -9,7 +9,7 @@ import pytest
 
 from roboteye.core.events import ErrorOccurred, SpeechFinished, SpeechStarted
 from roboteye.speech.base import AudioFormat, SpeechChunk, SpeechError
-from roboteye.speech.speaker import MAX_BATCH_CHARS, Speaker, Utterance, antecipar
+from roboteye.speech.speaker import MAX_BATCH_CHARS, Speaker, Utterance, antecipar, fatias
 
 FORMATO = AudioFormat(sampleRate=22050, channels=1, sampleWidth=2)
 
@@ -204,6 +204,53 @@ class TestSpeaker:
         assert speaker.waitUntilIdle(timeout=10)
         assert len(engine.spoken) > 1, "juntou tudo e atrasaria o inicio da fala"
         assert all(len(fala) <= MAX_BATCH_CHARS + 80 for fala in engine.spoken)
+
+
+class TestAFraseInteiraNaoPrendeOLocutor:
+    """O Piper devolve a frase toda num bloco, e escrevê-lo bloqueia até ela acabar."""
+
+    FRASE = "uma frase de um segundo e pouco para caber em varias fatias" * 4
+
+    def testAProximaESintetizadaEnquantoEstaToca(self, makeSpeaker, engine, sink) -> None:
+        speaker = makeSpeaker(start=False)
+        tocando: list[list[str]] = []
+
+        def write(audio: bytes) -> None:
+            tocando.append(list(engine.spoken))
+            if len(tocando) == 1:
+                speaker.say("a seguinte")  # o modelo a escreve no meio desta
+            time.sleep(0.02)
+
+        sink.write = write
+        speaker.say(self.FRASE)
+        speaker.start()
+        assert speaker.waitUntilIdle(5)
+        fatiasDaPrimeira = len(self.FRASE) * 100 // 2205
+        assert "a seguinte" in tocando[fatiasDaPrimeira - 1], "só sintetizou no silêncio"
+
+    def testInterromperParaNoMeioDaFrase(self, makeSpeaker, sink) -> None:
+        speaker = makeSpeaker(start=False)
+        escrito: list[int] = []
+
+        def write(audio: bytes) -> None:
+            escrito.append(len(audio))
+            if len(escrito) == 2:
+                speaker.interrupt()
+
+        sink.write = write
+        speaker.say(self.FRASE)
+        speaker.start()
+        assert speaker.waitUntilIdle(5)
+        speaker.close()
+        assert len(escrito) == 2
+
+    def testAsFatiasSaoOAudioInteiroEmQuadrosInteiros(self) -> None:
+        audio = bytes(range(256)) * 100
+        for canais in (1, 2):
+            formato = AudioFormat(sampleRate=22050, channels=canais, sampleWidth=2)
+            partes = list(fatias(SpeechChunk(audio=audio, format=formato)))
+            assert b"".join(partes) == audio
+            assert all(len(p) % (2 * canais) == 0 for p in partes)
 
 
 class TestOSilencioSoValeQuandoAcabou:
