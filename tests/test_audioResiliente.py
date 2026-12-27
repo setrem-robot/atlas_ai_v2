@@ -252,6 +252,9 @@ class SomFalso(types.ModuleType):
         self.listada = False
         self.abertos = 0
         self.varreduras = 0
+        self.iniciado = True
+        #: Quantas vezes o PortAudio ainda vai recusar iniciar.
+        self.recusas = 0
         #: Quantos blocos cada abertura entrega antes de a placa emudecer.
         self.blocosPorAbertura = 3
         som = self
@@ -287,8 +290,15 @@ class SomFalso(types.ModuleType):
 
     def _terminate(self) -> None:
         assert self.abertos == 0, "refazer a lista com um stream aberto derruba o processo"
+        if not self.iniciado:
+            raise OSError("PortAudio not initialized")
+        self.iniciado = False
 
     def _initialize(self) -> None:
+        if self.recusas:
+            self.recusas -= 1
+            raise OSError("Error initializing PortAudio")
+        self.iniciado = True
         self.varreduras += 1
         self.listada = self.plugada
 
@@ -395,6 +405,14 @@ class TestPlacaQueChegaDepois:
         sink.write(b"\x01\x02")
         assert bytes(som.ultimo.escrito) == b"\x01\x02"
         assert sink.device == 7, "o índice da placa é da lista antiga"
+
+    def testOPortAudioQueFalhaAoIniciarNaoFicaMortoParaSempre(self, som) -> None:
+        """Um `asound.conf` pela metade basta: falha uma vez, e depois está bom."""
+        som.plugada, som.recusas = True, 1
+        assert not playerMod.placas.refazer()
+
+        assert playerMod.placas.refazer()
+        SoundDeviceSink().start(FORMATO)
 
     def testAEscutaNaoRefazAListaComAVozTocando(self, som) -> None:
         som.plugada = som.listada = True

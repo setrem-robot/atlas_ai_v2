@@ -96,8 +96,10 @@ class Placas:
                 import sounddevice as sd
 
                 # Sem equivalente publico: e assim que o proprio `sounddevice`
-                # liga e desliga o PortAudio.
-                sd._terminate()
+                # liga e desliga o PortAudio. Desligar falha se a tentativa
+                # anterior nao conseguiu ligar, e ai so falta ligar.
+                with contextlib.suppress(Exception):
+                    sd._terminate()
                 sd._initialize()
             except Exception as exc:
                 logger.debug("nao consegui refazer a lista de placas: %s", exc)
