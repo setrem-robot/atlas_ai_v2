@@ -30,6 +30,7 @@ from roboteye.core.telemetriaConversa import PublicadorMqtt, TelemetriaConversa
 from roboteye.face.app import FaceApp
 from roboteye.hearing import (
     AvisaAoFecharFrase,
+    AvisaSemMicrofone,
     HearingError,
     Ouvido,
     createEars,
@@ -272,6 +273,10 @@ class Application:
         # desistido de esperar.
         if isinstance(ouvido, AvisaAoFecharFrase):
             ouvido.aoFecharFrase(self.avisarQueTermineiDeOuvir)
+        if isinstance(ouvido, AvisaSemMicrofone):
+            ouvido.aoFicarSemMicrofone(
+                lambda motivo: self.bus.publish(ErrorOccurred(message=motivo, source="hearing"))
+            )
 
         self.ouvindo = threading.Thread(target=self.escutar, name="ouvidos", daemon=True)
         self.ouvindo.start()

@@ -15,6 +15,7 @@ manda uma parada de emergencia ao perder o BLE — direto no MQTT.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 
 from roboteye.loggingSetup import getLogger
@@ -31,6 +32,11 @@ NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"  # o robo notifica aqui
 #: que isto seria recusada aqui e a rota chegaria pela metade. Nenhuma mensagem
 #: de hoje chega perto — a maior, um ponto de rota, tem uns 65 bytes.
 MAX_LINHA = 512
+
+#: Quanto esperar antes de cada nova tentativa de anunciar. No arranque o radio
+#: ainda esta ligando e o kernel responde `Busy (0x0a)`; visto no robo em toda
+#: partida, e cinco segundos depois ja dava certo.
+ESPERAS_DO_ANUNCIO_S = (1.0, 1.0, 2.0, 2.0)
 
 
 def enderecoDe(origem) -> str:
@@ -72,7 +78,25 @@ def anunciarPeloKernel(nome: str = "Atlas", uuid: str = NUS_SERVICE) -> bool:
     todo registro de anuncio — inclusive um vazio, e inclusive vindo do
     `bluetoothctl` — com `Invalid Parameters (0x0d)`. Pelo kernel, o mesmo
     anuncio sobe: `Instance added: 1`, e o celular passa a encontrar o robo.
+
+    Tenta mais algumas vezes antes de devolver `False`, que derruba o servico.
     """
+    for espera in ESPERAS_DO_ANUNCIO_S:
+        motivo = tentarAnunciar(nome, uuid)
+        if motivo is None:
+            return True
+        logger.info("o radio ainda nao aceitou o anuncio (%s); tento em %.0fs", motivo, espera)
+        time.sleep(espera)
+
+    motivo = tentarAnunciar(nome, uuid)
+    if motivo is None:
+        return True
+    logger.error("nao consegui anunciar: %s", motivo)
+    return False
+
+
+def tentarAnunciar(nome: str, uuid: str) -> str | None:
+    """Uma tentativa. Devolve o motivo da recusa, ou None se o anuncio subiu."""
     import subprocess
 
     def btmgmt(*args: str) -> subprocess.CompletedProcess:
@@ -113,9 +137,8 @@ def anunciarPeloKernel(nome: str = "Atlas", uuid: str = NUS_SERVICE) -> bool:
     )
     if "Instance added" in pronto.stdout:
         logger.info("anunciando %r pelo bluetooth", nome)
-        return True
-    logger.error("nao consegui anunciar: %s", (pronto.stderr or pronto.stdout).strip()[:120])
-    return False
+        return None
+    return (pronto.stderr or pronto.stdout).strip()[:120]
 
 
 class PonteBLE:

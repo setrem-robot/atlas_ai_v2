@@ -156,17 +156,21 @@ esta_ocupada() {
     [[ "${resposta}" == *'"ocupado": true'* ]]
 }
 
-if [[ "${ESPERAR_OCIOSO}" == true ]]; then
-    esperou=0
-    while esta_ocupada && (( esperou < ESPERA_OCIOSO_S )); do
+# Falha se ela continuar ocupada até o fim do prazo.
+esperar_a_resposta() {
+    [[ "${ESPERAR_OCIOSO}" == true ]] || return 0
+    local esperou=0
+    while esta_ocupada; do
+        (( esperou >= ESPERA_OCIOSO_S )) && return 1
         log "a Atlas está no meio de uma resposta; esperando..."
         sleep 3
         esperou=$(( esperou + 3 ))
     done
-    if esta_ocupada; then
-        log "ela continua ocupada depois de ${ESPERA_OCIOSO_S}s; fica para a próxima vez"
-        exit 0
-    fi
+}
+
+if ! esperar_a_resposta; then
+    log "ela continua ocupada depois de ${ESPERA_OCIOSO_S}s; fica para a próxima vez"
+    exit 0
 fi
 
 # --- 3. aplicar -------------------------------------------------------------
@@ -199,6 +203,9 @@ aplicar() {
         como_dono "${VENV_DIR}/bin/pip" install --quiet -e "${REPO_DIR}[${extras}]" || return 1
     fi
 
+    # De novo aqui: o `pip` leva minutos, e alguém pode ter perguntado no meio.
+    # O código novo já está no disco, então desta vez o prazo vence e reinicia.
+    esperar_a_resposta || log "ela não parou de falar em ${ESPERA_OCIOSO_S}s; reiniciando assim mesmo"
     systemctl restart "${SERVICO}" || return 1
     # A ponte do Bluetooth é outro processo: sem reiniciar, ela seguia com o
     # código antigo até o próximo boot. `try-` só mexe nela se já estiver rodando.

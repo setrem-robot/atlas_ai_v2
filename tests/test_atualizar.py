@@ -43,7 +43,15 @@ class Robo:
             '[ "$1" = show ] || exit 0; '
             '[ "$(git -C {p}/robo log -1 --format=%s)" = quebrada ] && echo $RANDOM$$ || echo 42',
         )
-        self.comando(pasta / "bin/curl", "[ ! -e {p}/sem-pagina ]")
+        # `falta` conta por quantas consultas ela ainda estará respondendo.
+        self.falta = pasta / "falta"
+        self.falta.write_text("0")
+        self.comando(
+            pasta / "bin/curl",
+            '[ -e {p}/sem-pagina ] && exit 1; case "$*" in *api/state*) n=$(cat {p}/falta); '
+            '[ "$n" -gt 0 ] && echo $((n - 1)) > {p}/falta && echo \'{"ocupado": true}\';; esac; '
+            "exit 0",
+        )
         self.comando(pasta / "bin/sleep", "exit 0")
 
     def comando(self, caminho: Path, corpo: str) -> None:
@@ -62,11 +70,12 @@ class Robo:
         self.git("add", "-A")
         self.git("commit", "-qm", versao)
 
-    def atualizar(self, *args: str) -> list[str]:
+    def atualizar(self, *args: str, esperar: bool = False) -> list[str]:
         """Roda o script e devolve os `pip` e reinícios que ele pediu."""
         self.log.write_text("")
+        agora = [] if esperar else ["--agora"]
         subprocess.run(
-            [str(self.repo / "scripts/atualizar.sh"), "--agora", *args],
+            [str(self.repo / "scripts/atualizar.sh"), *agora, *args],
             env={**os.environ, "PATH": f"{self.pasta / 'bin'}:{os.environ['PATH']}"},
             capture_output=True,
             timeout=60,
@@ -95,6 +104,36 @@ def testVersaoBoaEntraEReiniciaAPonte(robo: Robo) -> None:
     assert robo.atualizar() == ["pip", *REINICIO]
     assert robo.versao == "v2"
     assert robo.atualizar() == [], "sem novidade, não mexe em nada"
+
+
+@pytest.fixture
+def respondendo(robo: Robo) -> Robo:
+    """Um robô em que alguém pergunta algo enquanto o `pip` roda."""
+    (robo.repo / ".env").write_text("ROBOTEYE_WEB_PIN=424242\n")
+    robo.comando(robo.repo / ".venv/bin/pip", "echo 4 > {p}/falta")
+    robo.publicar("v2")
+    return robo
+
+
+def testPerguntaFeitaDuranteOPipNaoECortada(respondendo: Robo) -> None:
+    """C-10: só se olhava antes do `pip`, que no Pi leva minutos."""
+    assert respondendo.atualizar(esperar=True) == ["pip", *REINICIO]
+    chamadas = respondendo.log.read_text().splitlines()
+    doPip = next(n for n, linha in enumerate(chamadas) if linha.startswith("pip"))
+    doReinicio = chamadas.index("systemctl restart roboteye")
+    assert sum("api/state" in linha for linha in chamadas[doPip:doReinicio]) == 5
+
+
+def testConversaSemFimNaoPrendeAAtualizacaoNoMeio(respondendo: Robo) -> None:
+    respondendo.comando(respondendo.repo / ".venv/bin/pip", "echo 9999 > {p}/falta")
+    assert respondendo.atualizar(esperar=True)[:2] == ["pip", REINICIO[0]]
+    assert respondendo.versao == "v2"
+
+
+def testOcupadaAntesDeComecarFicaParaDepois(respondendo: Robo) -> None:
+    respondendo.falta.write_text("9999")
+    assert respondendo.atualizar(esperar=True) == []
+    assert respondendo.versao == "v1"
 
 
 def testAVoltaReinstalaAsDependencias(robo: Robo) -> None:

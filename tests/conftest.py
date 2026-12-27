@@ -6,6 +6,7 @@ externas do sistema têm um substituto aqui.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from roboteye import loggingSetup
 from roboteye.core.assistant import Assistant
 from roboteye.core.events import Event, EventBus
 from roboteye.llm.base import ChatMessage
@@ -148,6 +150,22 @@ def ambienteIsolado():
     for chave in [k for k in os.environ if k.startswith("ROBOTEYE_")]:
         del os.environ[chave]
     os.environ.update(original)
+
+
+@pytest.fixture(autouse=True)
+def logIsolado():
+    """Tira do log a saida que o `main()` da CLI liga dentro de um teste.
+
+    Ela aponta para o `stderr` que o pytest captura e fecha no fim daquele
+    teste. Sem isto, qualquer log dos testes seguintes acusava "I/O operation on
+    closed file", e a culpa parecia da thread que por acaso estava logando.
+    """
+    antes = list(logging.getLogger().handlers)
+    yield
+    for handler in logging.getLogger().handlers[:]:
+        if type(handler) is logging.StreamHandler and handler not in antes:
+            logging.getLogger().removeHandler(handler)
+            loggingSetup._CONFIGURED = False
 
 
 @pytest.fixture

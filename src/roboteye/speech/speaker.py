@@ -7,6 +7,7 @@ continua animando a 60 FPS sem engasgar.
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 import time
@@ -204,6 +205,12 @@ class Speaker:
         #: deles e a ordem da resposta.
         self.held: deque[Utterance | None] = deque()
         self.state = State()
+        #: Fins de turno pedidos e ainda nao anunciados. E o anuncio que reabre
+        #: o microfone, entao nenhum pode se perder numa interrupcao.
+        self.finsPendentes = 0
+        #: Um anuncio de cada vez: um `SpeechStarted` atrasado, da frase que
+        #: acabou de ser cortada, fecharia o microfone de novo sem volta.
+        self.anuncio = threading.RLock()
         self.idle = threading.Event()
         self.idle.set()
         self.thread: threading.Thread | None = None
@@ -214,6 +221,8 @@ class Speaker:
         #: do estado, lido so pela thread do locutor.
         self.pronto: tuple[Utterance, list[SpeechChunk] | None] | None = None
         self.adiantando: threading.Thread | None = None
+        #: O ultimo erro logado. Sem placa de som, cada frase falha igual.
+        self.ultimaFalha = ""
 
     # -- ciclo de vida -----------------------------------------------------
     def start(self) -> None:
@@ -235,6 +244,7 @@ class Speaker:
         """Encerra a thread e libera o dispositivo de audio."""
         if self.thread is None:
             return
+        self.finsPendentes = 0  # encerrando, nao ha escuta a devolver
         self.interrupt()
         self.queue.put(None)
         self.thread.join(timeout=timeout)
@@ -280,12 +290,26 @@ class Speaker:
 
     def endTurn(self) -> None:
         """Marca o fim de uma resposta: dispara `SpeechFinished` apos a ultima frase."""
-        with self.state.lock:
-            generation = self.state.generation
-        self.queue.put(Utterance("", generation, endOfTurn=True))
+        with self.anuncio:
+            with self.state.lock:
+                generation = self.state.generation
+            self.finsPendentes += 1
+            self.queue.put(Utterance("", generation, endOfTurn=True))
 
     def interrupt(self) -> None:
-        """Cala a boca agora: descarta a fila e corta o audio em reproducao."""
+        """Cala a boca agora: descarta a fila e corta o audio em reproducao.
+
+        Se a resposta ja estava inteira na fila, o fim do turno foi embora com
+        ela e e anunciado aqui. Se o modelo ainda escreve, quem marca o fim e o
+        assistente, como sempre.
+        """
+        with self.anuncio:
+            self.cortar()
+            if self.finsPendentes:
+                self.finsPendentes = 0
+                self.bus.publish(SpeechFinished())
+
+    def cortar(self) -> None:
         with self.state.lock:
             self.state.generation += 1
 
@@ -352,7 +376,7 @@ class Speaker:
                 try:
                     self.speak(lote, chunks)
                 except SpeechError as exc:
-                    logger.error("falha ao falar: %s", exc)
+                    self.anotarFalha(exc)
                     self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
                 except Exception as exc:
                     # O adiantamento falhou e a frase foi sintetizada aqui de
@@ -379,16 +403,14 @@ class Speaker:
                 if not self.isCurrent(item.generation):
                     continue  # sobra de uma fala interrompida
                 if item.endOfTurn:
-                    if self.envelope is not None:
-                        self.envelope.end()
-                    self.bus.publish(SpeechFinished())
+                    self.fecharTurno(item)
                     continue
                 if item.sinal is not None:
                     self.tocarSinal(item.sinal)
                     continue
                 self.speak(self.batch(item))
             except SpeechError as exc:
-                logger.error("falha ao falar: %s", exc)
+                self.anotarFalha(exc)
                 self.bus.publish(ErrorOccurred(message=str(exc), source="speech"))
             except Exception as exc:
                 logger.exception("erro inesperado no locutor")
@@ -399,6 +421,21 @@ class Speaker:
         self.setSpeaking(False)
         self.idle.set()
         logger.debug("locutor encerrado")
+
+    def anotarFalha(self, exc: SpeechError) -> None:
+        """Poe a falha no log uma vez so, ate ela mudar ou a voz voltar."""
+        nivel = logging.DEBUG if str(exc) == self.ultimaFalha else logging.ERROR
+        logger.log(nivel, "falha ao falar: %s", exc)
+        self.ultimaFalha = str(exc)
+
+    def fecharTurno(self, item: Utterance) -> None:
+        with self.anuncio:
+            if not self.isCurrent(item.generation):
+                return  # interrompido agora mesmo: `interrupt` ja anunciou
+            self.finsPendentes = max(0, self.finsPendentes - 1)
+            if self.envelope is not None:
+                self.envelope.end()
+            self.bus.publish(SpeechFinished())
 
     def anunciarSilencioSeAcabou(self) -> None:
         """Marca o locutor como ocioso, se nao sobrou nada por dizer.
@@ -471,14 +508,18 @@ class Speaker:
         def trabalhar() -> None:
             chunks: list[SpeechChunk] | None
             try:
-                chunks = list(
-                    synthesizePolished(
-                        self.engine,
-                        lote.text,
-                        language=self.language,
-                        polish=self.polish,
-                    )
-                )
+                chunks = []
+                for chunk in synthesizePolished(
+                    self.engine,
+                    lote.text,
+                    language=self.language,
+                    polish=self.polish,
+                ):
+                    # O locutor espera por esta thread: sintetizar ate o fim uma
+                    # fala interrompida atrasava a resposta nova e o encerramento.
+                    if not self.isCurrent(geracao):
+                        return
+                    chunks.append(chunk)
             except Exception as exc:
                 # Falhar aqui nao pode calar o robo. A fala volta ao laco
                 # principal sem audio, e ele a sintetiza do jeito de sempre —
@@ -552,11 +593,14 @@ class Speaker:
         return replace(first, text=" ".join(parts))
 
     def speak(self, item: Utterance, pronto: list[SpeechChunk] | None = None) -> None:
-        logger.info("falando: %s", truncate(item.text))
-        self.setSpeaking(True)
-        self.bus.publish(SpeechStarted(text=item.text))
-        if self.envelope is not None:
-            self.envelope.begin()
+        with self.anuncio:
+            if not self.isCurrent(item.generation):
+                return
+            logger.info("falando: %s", truncate(item.text))
+            self.setSpeaking(True)
+            self.bus.publish(SpeechStarted(text=item.text))
+            if self.envelope is not None:
+                self.envelope.begin()
 
         if pronto is not None:
             self.tocar(item, pronto, medir=False)
@@ -611,6 +655,9 @@ class Speaker:
             if self.envelope is not None:
                 self.envelope.feed(chunk.audio, chunk.format)
             self.sink.write(chunk.audio)
+            if self.ultimaFalha:
+                self.ultimaFalha = ""
+                logger.info("a voz voltou")
 
     def tocarSinal(self, chunks: tuple[SpeechChunk, ...]) -> None:
         """Toca um som pronto, sem anunciar fala.

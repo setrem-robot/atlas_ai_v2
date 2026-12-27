@@ -7,14 +7,16 @@ pelo BLE, que e logica pura — a mesma que o firmware do ESP32 fazia em C++.
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from types import SimpleNamespace
 
 import pytest
 
-from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, EntregaMqtt, PonteBLE
+from roboteye.ble import NUS_RX, NUS_SERVICE, NUS_TX, EntregaMqtt, PonteBLE, anunciarPeloKernel
 from roboteye.ble.mqtt import rotulo
 from roboteye.ble.nus import MAX_LINHA
+from roboteye.cli import main
 
 
 @pytest.fixture
@@ -252,3 +254,49 @@ class TestPacoteDeAnuncio:
         # kernel recusar o anuncio inteiro.
         pacote = dadosDeNome("A" * 60)
         assert len(bytes.fromhex(pacote)) <= 31
+
+
+class TestAnuncioNoArranque:
+    """O radio ainda esta ligando quando a ponte sobe, e recusa com `Busy`."""
+
+    BUSY = "hci0 new_settings: powered\nAdd Advertising failed with status 0x0a (Busy)"
+
+    @pytest.fixture
+    def esperas(self, monkeypatch) -> list[float]:
+        esperas: list[float] = []
+        monkeypatch.setattr("time.sleep", esperas.append)
+        return esperas
+
+    def radio(self, monkeypatch, recusas: int) -> list[str]:
+        """Um `btmgmt` que recusa o anuncio tantas vezes; devolve o que pediram."""
+        pedidos: list[str] = []
+
+        def rodar(comando: list[str], **_) -> subprocess.CompletedProcess:
+            pedidos.append(comando[1])
+            aceita = pedidos.count("add-adv") > recusas
+            saida = "Instance added: 1" if aceita else self.BUSY
+            return subprocess.CompletedProcess(comando, 0, stdout=saida, stderr="")
+
+        monkeypatch.setattr("subprocess.run", rodar)
+        return pedidos
+
+    def testRadioOcupadoNoComecoNaoDerrubaAPonte(self, monkeypatch, esperas, caplog) -> None:
+        pedidos = self.radio(monkeypatch, recusas=2)
+        assert anunciarPeloKernel()
+        assert pedidos == ["rm-adv", "add-adv"] * 3
+        assert len(esperas) == 2
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+    def testDePrimeiraNaoEsperaNada(self, monkeypatch, esperas) -> None:
+        self.radio(monkeypatch, recusas=0)
+        assert anunciarPeloKernel()
+        assert esperas == []
+
+    def testFalhaDeVerdadeAindaDerrubaOServico(self, monkeypatch, esperas, caplog) -> None:
+        pedidos = self.radio(monkeypatch, recusas=999)
+        monkeypatch.setattr("roboteye.ble.EntregaMqtt.conectar", lambda self: None)
+        assert main(["ble"]) == 1
+        assert pedidos.count("add-adv") == 5
+        assert 5 < sum(esperas) < 10, "cobre os 5 s que o radio leva, sem se arrastar"
+        erros = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert any("Busy" in erro for erro in erros)

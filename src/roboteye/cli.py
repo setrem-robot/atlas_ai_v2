@@ -250,7 +250,7 @@ def configPage(settings: Settings, app: Any = None):
             conversa=conversaDo(app),
             # O atualizador pergunta isto antes de reiniciar o robo: ninguem quer
             # a face sumindo no meio de uma frase.
-            ocupado=app.assistant.isBusy,
+            ocupado=lambda: noMeioDeUmaResposta(app),
         )
     server = ConfigServer(config)
     try:
@@ -265,6 +265,11 @@ def configPage(settings: Settings, app: Any = None):
         yield server
     finally:
         server.stop()
+
+
+def noMeioDeUmaResposta(app: Any) -> bool:
+    """Se ela pensa, fala ou tem frase na fila: reiniciar agora cortaria isso."""
+    return app.assistant.isBusy or not app.speaker.waitUntilIdle(0)
 
 
 def conversaDo(app: Any):
@@ -457,6 +462,13 @@ def stdinIsTty() -> bool:
         return False
 
 
+def saidaEhTerminal() -> bool:
+    try:
+        return sys.stdout is not None and sys.stdout.isatty()
+    except (ValueError, OSError):  # stdout fechado
+        return False
+
+
 def commandModels(args: argparse.Namespace, settings: Settings) -> int:
     """Lista o que a maquina da IA tem instalado.
 
@@ -539,7 +551,7 @@ def buildWebConfig(settings: Settings, *, port: int | None = None):
 
     O PIN sorteado nao e gravado: ele vale enquanto o robo estiver de pe. Quem
     quiser um PIN fixo define ROBOTEYE_WEB_PIN — o que e o normal numa
-    instalacao de verdade, para nao precisar olhar o log a cada reinicio.
+    instalacao de verdade: no servico, o sorteado nao aparece em lugar nenhum.
     """
     from roboteye.web import WebConfig, generatePin
 
@@ -551,11 +563,18 @@ def buildWebConfig(settings: Settings, *, port: int | None = None):
 
 
 def announceWeb(config) -> str:
-    """Texto que ensina como chegar na pagina."""
+    """Texto que ensina como chegar na pagina.
+
+    O PIN so aparece para quem esta num terminal. No servico, a saida vai para o
+    journal, que fica guardado e que outras pessoas leem para ver outra coisa.
+    """
     enderecos = localAddresses() if config.host in {"0.0.0.0", ""} else [config.host]
     linhas = ["Configuracao pelo navegador:"]
     linhas += [f"  http://{host}:{config.port}" for host in enderecos]
-    linhas.append(f"  PIN: {config.pin}")
+    if saidaEhTerminal():
+        linhas.append(f"  PIN: {config.pin}")
+    else:
+        linhas.append("  PIN: o de ROBOTEYE_WEB_PIN, no .env (vazio, ninguem entra: grave um)")
     return "\n".join(linhas)
 
 

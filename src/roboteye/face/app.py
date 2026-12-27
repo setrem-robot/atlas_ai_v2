@@ -33,7 +33,7 @@ from roboteye.core.events import (
 )
 from roboteye.core.humor import Animo, elogiou, humorDaFala, riu, xingou
 from roboteye.core.text import truncate
-from roboteye.face.animator import EyeAnimator
+from roboteye.face.animator import EyeAnimator, EyeFrame
 from roboteye.face.expressions import Expression
 from roboteye.face.layout import EyeLayout
 from roboteye.face.renderer import EyeRenderer, qualityFor
@@ -59,6 +59,14 @@ FPS_REFRESH = 0.25
 CAPTION_TIMEOUT = 12.0
 CAPTION_FADE_IN = 0.25
 CAPTION_FADE_OUT = 1.5
+
+
+#: Parada, a face so e redesenhada depois de andar isto, em pixels. Ela nunca
+#: fica imovel (respira e deriva), mas esse movimento anda poucos pixels por
+#: segundo: a 30 quadros, quase todos saiam iguais ao anterior.
+MOVIMENTO_MINIMO = 0.25
+#: E pelo menos de tanto em tanto tempo, ande ou nao.
+QUADRO_MAXIMO_S = 1.0
 
 
 class FaceApp:
@@ -96,6 +104,10 @@ class FaceApp:
         # humor que dura a conversa e decide a cara de quando nada acontece.
         self.xingamentos = 0
         self.animo = Animo()
+
+        #: O que esta na tela, e ha quanto tempo. Ver `valeDesenhar`.
+        self.naTela: tuple[EyeFrame, str, int, str] | None = None
+        self.idadeDaTela = 0.0
 
         self.fps = 0.0
         self.fpsAge = 0.0
@@ -170,7 +182,11 @@ class FaceApp:
                 if not self.xingamentos:
                     self.animator.restMood = Expression(self.animo.repouso(time.monotonic()))
 
+                # A animacao anda em todo quadro; so o desenho e pulado. Por isso
+                # uma piscada ou uma pergunta aparece no quadro em que acontece.
                 frame = self.animator.update(dt)
+                if not self.valeDesenhar(frame, dt):
+                    continue
                 self.renderer.draw(
                     frame,
                     caption=self.caption,
@@ -182,6 +198,28 @@ class FaceApp:
             pygame.quit()
             logger.info("face encerrada")
 
+    def valeDesenhar(self, frame: EyeFrame, dt: float) -> bool:
+        """Se este quadro mostraria algo diferente do que ja esta na tela.
+
+        Pensando, falando ou ouvindo, sempre. Desenhar e quase todo o custo da
+        face, e ela passa o dia parada.
+        """
+        assert self.renderer is not None
+        self.idadeDaTela += dt
+        opacidade = int(255 * self.captionOpacity())
+        novo = (frame, self.caption, opacidade, self.hint())
+        if (
+            self.naTela is not None
+            and self.animator.activity is None
+            and self.idadeDaTela < QUADRO_MAXIMO_S
+            and novo[1:] == self.naTela[1:]
+            and self.renderer.distance(frame, self.naTela[0]) < MOVIMENTO_MINIMO
+        ):
+            return False
+        self.naTela = novo
+        self.idadeDaTela = 0.0
+        return True
+
     def requestStop(self) -> None:
         """Pede o encerramento do loop (pode ser chamado de outra thread)."""
         self.running = False
@@ -189,6 +227,8 @@ class FaceApp:
     # -- entrada -----------------------------------------------------------
     def handlePygameEvents(self) -> None:
         for event in pygame.event.get():
+            # Tecla, troca de tamanho, janela descoberta: redesenha na certa.
+            self.naTela = None
             if event.type == pygame.QUIT:
                 self.quit()
 

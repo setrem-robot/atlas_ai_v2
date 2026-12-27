@@ -191,8 +191,7 @@ fi
 "${VENV_DIR}/bin/roboteye" setup ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}
 
 # PIN fixo da página de configuração. Sem um gravado aqui, o robô sorteia um a
-# cada arranque — e num robô que liga sozinho isso significaria caçar o PIN no
-# log toda vez que alguém quisesse mexer nele pelo celular.
+# cada arranque, e o serviço não o mostra em lugar nenhum: ninguém entraria.
 if ! grep -q "^ROBOTEYE_WEB_PIN=..*" "${REPO_DIR}/.env"; then
     PIN="$(shuf -i 100000-999999 -n 1)"
     if grep -q "^ROBOTEYE_WEB_PIN=" "${REPO_DIR}/.env"; then

@@ -62,16 +62,16 @@ from roboteye.hearing.base import HearingError, Transcricao
 from roboteye.hearing.microfone import (
     BLOCO,
     CORTE_GRAVES_HZ,
-    ESPERA_INICIAL_S,
-    ESPERA_MAXIMA_S,
     SEM_AUDIO_S,
     TAXA,
     CapturaParou,
+    Insistencia,
     PassaAlta,
     negociarTaxa,
     reduzir,
 )
 from roboteye.loggingSetup import getLogger
+from roboteye.speech.placas import placas
 
 logger = getLogger(__name__)
 
@@ -132,9 +132,15 @@ class VoskEars:
         device: str | int | None = None,
         taxa: int = TAXA,
         medirConfianca: bool = False,
+        resolver: Callable[[], str | int | None] | None = None,
     ) -> None:
         self.modelPath = modelPath
         self.device = device
+        #: Procura o microfone de novo quando a lista de placas muda.
+        self.resolver = resolver
+        self.geracao = placas.geracao
+        self.insistencia = Insistencia()
+        self.callbackSemMicrofone: Callable[[str], None] | None = None
         self.taxa = taxa
         #: Pede ao Vosk a confianca de cada palavra. Desligado ate ser medido no
         #: Pi com audio real: o custo cai no fechamento da frase.
@@ -213,6 +219,10 @@ class VoskEars:
         """
         self.callbackFimFrase = callback
 
+    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
+        """Registra quem avisar, uma vez, se o robô ligou sem microfone."""
+        self.callbackSemMicrofone = callback
+
     # -- escuta ------------------------------------------------------------
     def escutar(self) -> Iterator[Transcricao]:
         """Produz cada frase reconhecida, até ser fechado.
@@ -233,32 +243,35 @@ class VoskEars:
         except (ImportError, OSError) as exc:
             raise HearingError(f"escuta indisponivel: {exc}") from exc
 
-        espera = ESPERA_INICIAL_S
         primeira = True
         while not self.fechado.is_set():
             try:
                 yield from self.umaCaptura(sd)
-                return  # saiu limpo: alguém chamou `close()`
+                if not placas.atender():
+                    return  # saiu limpo: alguém chamou `close()`
+                self.descartarPendentes()
+                continue
             except CapturaParou as motivo:
-                logger.warning("o microfone parou de entregar audio (%s); reabrindo", motivo)
-            except HearingError:
-                # Nenhuma taxa serve: reabrir não muda isso. Sobe para quem
-                # chamou, que já sabe anunciar "escuta indisponivel".
-                if primeira:
-                    raise
-                logger.warning("o microfone sumiu e nao voltou; tentando de novo")
-            except Exception:
-                logger.exception("falha inesperada na captura; reabrindo")
-            finally:
-                primeira = False
+                espera = self.insistencia.caiu(f"parou de entregar audio: {motivo}")
+            except HearingError as exc:
+                # A placa pode chegar depois: o robô liga sem ela e alguém a
+                # pluga. Desistir aqui o deixava surdo até reiniciar.
+                espera = self.insistencia.caiu(str(exc))
+                if primeira and self.callbackSemMicrofone is not None:
+                    self.callbackSemMicrofone(str(exc))
+            except Exception as exc:
+                espera = self.insistencia.caiu("falha inesperada na captura", erro=exc)
+            primeira = False
 
             if self.fechado.is_set():
                 return
             # O que ficou na fila é de antes da queda: entregá-lo agora colaria
             # um pedaço de frase velha no começo da próxima.
             self.descartarPendentes()
-            time.sleep(espera)
-            espera = min(espera * 2.0, ESPERA_MAXIMA_S)
+            # E não um `sleep`: encerrar o robô não pode esperar 15 s por isto.
+            if self.fechado.wait(espera):
+                return
+            placas.refazer()
 
     def descartarPendentes(self) -> None:
         with contextlib.suppress(queue.Empty):
@@ -274,6 +287,7 @@ class VoskEars:
         def alimentar(entrada, quadros, tempo, status) -> None:
             if status:
                 logger.debug("microfone reclamou: %s", status)
+            self.insistencia.chegouAudio = True
             # Descartar enquanto pausado é o que impede o robô de transcrever a
             # própria voz — e também esvazia a fila, para ele não processar, ao
             # retomar, tudo o que disse enquanto falava.
@@ -289,10 +303,19 @@ class VoskEars:
             with contextlib.suppress(queue.Full):
                 self.blocos.put_nowait(self.paraInt16(bloco))
 
-        taxa, fator = negociarTaxa(sd, self.device)
-        reconhecedor = KaldiRecognizer(self.model, self.taxa)
-        if self.medirConfianca:
-            reconhecedor.SetWords(True)
+        with placas.usando():
+            if self.resolver is not None and self.geracao != placas.geracao:
+                self.geracao = placas.geracao
+                self.device = self.resolver()
+            taxa, fator = negociarTaxa(sd, self.device)
+            reconhecedor = KaldiRecognizer(self.model, self.taxa)
+            if self.medirConfianca:
+                reconhecedor.SetWords(True)
+            yield from self.gravar(sd, taxa, fator, reconhecedor, alimentar)
+
+    def gravar(
+        self, sd, taxa: int, fator: int, reconhecedor, alimentar: Callable
+    ) -> Iterator[Transcricao]:
         with sd.InputStream(
             samplerate=taxa,
             blocksize=BLOCO * fator,
@@ -322,6 +345,8 @@ class VoskEars:
         """Alimenta o Vosk e entrega cada frase que ele fecha."""
         ultimoBloco = time.monotonic()
         while not self.fechado.is_set():
+            if placas.pedido:
+                return  # a voz precisa da lista refeita: ver `atender`
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
@@ -337,6 +362,7 @@ class VoskEars:
             if bloco is None:
                 return
             ultimoBloco = time.monotonic()
+            self.insistencia.conferir()
 
             inicio = time.perf_counter()
             if not reconhecedor.AcceptWaveform(bloco):

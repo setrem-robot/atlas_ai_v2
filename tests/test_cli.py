@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 
 from roboteye import voiceCatalog
-from roboteye.cli import buildParser, main
+from roboteye.cli import announceWeb, buildParser, configPage, main
 from roboteye.config import FaceSettings, LLMSettings, Settings, VoiceSettings
+from roboteye.core.events import EventBus
 from roboteye.diagnostics import Status, runDiagnostics
+from roboteye.web import WebConfig
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +66,56 @@ class TestParser:
     def testComandoInvalidoEncerra(self) -> None:
         with pytest.raises(SystemExit):
             buildParser().parse_args(["inexistente"])
+
+
+class TestAnuncioDaPagina:
+    """O PIN ficava no journal, guardado, a cada arranque do serviço."""
+
+    def anuncio(self, monkeypatch, terminal: bool) -> str:
+        monkeypatch.setattr("sys.stdout.isatty", lambda: terminal, raising=False)
+        return announceWeb(WebConfig(host="127.0.0.1", port=8080, pin="424242"))
+
+    def testOServicoNaoMostraOPin(self, monkeypatch, capsys) -> None:
+        texto = self.anuncio(monkeypatch, terminal=False)
+        assert "424242" not in texto
+        assert "http://127.0.0.1:8080" in texto
+        assert "ROBOTEYE_WEB_PIN" in texto
+
+    def testNoTerminalOPinAparece(self, monkeypatch, capsys) -> None:
+        assert "PIN: 424242" in self.anuncio(monkeypatch, terminal=True)
+
+
+class TestNoMeioDeUmaResposta:
+    """C-10: quem atualiza pergunta isto antes de reiniciar o robô."""
+
+    @pytest.mark.parametrize(
+        ("pensando", "calada", "ocupada"),
+        [(False, True, False), (True, True, True), (False, False, True)],
+    )
+    def testAPaginaDizSeElaPensaOuFala(
+        self, monkeypatch, pensando: bool, calada: bool, ocupada: bool
+    ) -> None:
+        vistos: list[WebConfig] = []
+
+        class ServidorFalso:
+            def __init__(self, config: WebConfig) -> None:
+                vistos.append(config)
+
+            def start(self) -> None: ...
+
+            def stop(self) -> None: ...
+
+        monkeypatch.setattr("roboteye.web.ConfigServer", ServidorFalso)
+        app = SimpleNamespace(
+            assistant=SimpleNamespace(isBusy=pensando, submit=None),
+            speaker=SimpleNamespace(waitUntilIdle=lambda prazo: calada),
+            bus=EventBus(),
+        )
+        ajustes = Settings.fromEnv()
+        ajustes = replace(ajustes, web=replace(ajustes.web, enabled=True, mostrarComandos=False))
+        with configPage(ajustes, app):
+            assert vistos[0].ocupado is not None
+            assert vistos[0].ocupado() is ocupada
 
 
 class TestComandos:
