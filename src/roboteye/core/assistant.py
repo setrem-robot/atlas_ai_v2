@@ -364,7 +364,14 @@ class Assistant:
             logger.info("assistente: %s [pronta]", truncate(pronta))
             return
 
-        self.bus.publish(ThinkingStarted())
+        # Sob o cadeado de `cancelarTurno`: a frase de espera, armada aqui, nao
+        # pode sair depois de um `/parar`. O fim do turno devolve o microfone.
+        with self.turnoLock:
+            if self.cancelado(turno):
+                self.memoryStore.esquecerPergunta()
+                self.speaker.endTurn()
+                return
+            self.bus.publish(ThinkingStarted())
 
         spoken = self.spoken
         ditas: set[str] = set()
