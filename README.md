@@ -320,6 +320,9 @@ roboteye web                   # página de configuração, para abrir do celula
 roboteye voice ensure          # baixa o que a configuração atual precisa
 ```
 
+No console do próprio robô, o log não aparece na tela: vai para
+`~/.cache/roboteye/roboteye.log`. Como serviço, continua no `journalctl`.
+
 **No chat:**
 
 | Comando | O que faz |

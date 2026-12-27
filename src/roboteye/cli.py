@@ -27,7 +27,7 @@ from typing import Any
 
 from roboteye import __version__, voiceCatalog
 from roboteye.config import ConfigError, Settings
-from roboteye.loggingSetup import configureLogging, getLogger
+from roboteye.loggingSetup import configureLogging, getLogger, tirarDaTelaDoRobo
 
 logger = getLogger(__name__)
 
@@ -194,6 +194,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"erro de configuracao: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
+    if args.handler is commandFace:
+        tirarDaTelaDoRobo(1, 2)
+    elif args.handler is commandRun:
+        tirarDaTelaDoRobo(2)  # o chat continua no terminal
     configureLogging(args.logLevel or settings.logLevel)
 
     try:
