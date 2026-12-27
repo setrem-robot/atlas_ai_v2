@@ -15,6 +15,7 @@ import pytest
 from roboteye.app import Application
 from roboteye.config import HearingSettings
 from roboteye.core.events import EventBus, ListeningChanged
+from roboteye.hearing import voskEars
 from roboteye.hearing.base import Transcricao
 from roboteye.hearing.nome import NomeNoParcial
 from roboteye.hearing.voskEars import VoskEars
@@ -66,7 +67,28 @@ PERGUNTA = [
 ]
 
 
+def testPedeOParcialACada90Ms() -> None:
+    """Pedir a cada bloco custava CPU no Pi sem adiantar nada que se perceba."""
+    pedidos: list[int] = []
+
+    class Contando(VoskFalso):
+        def PartialResult(self) -> str:
+            pedidos.append(30 - len(self.roteiro))
+            return super().PartialResult()
+
+    ouvido = VoskEars(Path("modelo"), palavra="atlas")
+    for _ in range(30):
+        ouvido.blocos.put_nowait(b"")
+    ouvido.blocos.put_nowait(None)
+    list(ouvido.reconhecer(Contando([("parcial", "")] * 30)))
+    assert pedidos == list(range(3, 31, 3))
+
+
 class TestOuvido:
+    @pytest.fixture(autouse=True)
+    def parcialACadaBloco(self, monkeypatch) -> None:
+        monkeypatch.setattr(voskEars, "PARCIAL_A_CADA", 1, raising=False)
+
     def testPercebeONomeAntesDeAFraseFecharEUmaVez(self) -> None:
         ordem, _ = ouvir(PERGUNTA)
         assert ordem == ["nome", "atlas que horas são"]

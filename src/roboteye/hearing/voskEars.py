@@ -120,6 +120,13 @@ def confiancaMedia(resultado: dict) -> float | None:
     return sum(notas) / len(notas) if notas else None
 
 
+#: De quantos em quantos blocos de 30 ms perguntar o que o Vosk já entendeu.
+#:
+#: Cada pergunta refaz a busca da melhor frase, e no Pi a CPU é disputada. A cada
+#: 90 ms o nome espera no máximo 60 a mais, dentro da meta de reagir em 300.
+PARCIAL_A_CADA = 3
+
+
 class VoskEars:
     """Ouve o microfone e devolve o que foi dito, em português."""
 
@@ -380,6 +387,7 @@ class VoskEars:
         """Alimenta o Vosk e entrega cada frase que ele fecha."""
         ultimoBloco = time.monotonic()
         self.fecharParcial()
+        semParcial = 0
         while not self.fechado.is_set():
             if placas.chamando(olhar=not self.pausado.is_set()):
                 return  # a lista precisa ser refeita: ver `atender`
@@ -403,9 +411,12 @@ class VoskEars:
 
             inicio = time.perf_counter()
             if not reconhecedor.AcceptWaveform(bloco):
-                self.parcial = limparTexto(
-                    json.loads(reconhecedor.PartialResult()).get("partial", "")
-                )
+                semParcial += 1
+                if semParcial >= PARCIAL_A_CADA:
+                    semParcial = 0
+                    self.parcial = limparTexto(
+                        json.loads(reconhecedor.PartialResult()).get("partial", "")
+                    )
                 if self.detector.ouvir(bloco) and not self.pausado.is_set():
                     self.aviseiDoNome = True
                     self.avisar(self.callbackNome)
