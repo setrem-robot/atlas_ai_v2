@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from roboteye.hearing import microfone as micMod
 from roboteye.hearing import zumbido
 from roboteye.hearing.microfone import BLOCO, TAXA, Microfone
+from roboteye.hearing.voskEars import VoskEars
 from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 
 
@@ -72,6 +76,35 @@ def testVoltarDaPausaNaoDaEstaloDeZumbido() -> None:
 
     list(ouvido.umaCaptura(type("sd", (), {"InputStream": Captura})))
     assert max(nivel(bloco) for bloco in entregues[4:]) < -60.0
+
+
+def testOVoskRecebeAVozSemOZumbido(monkeypatch) -> None:
+    """O Vosk não passa pelo `Microfone`: o filtro dele é outro, e já faltou teste."""
+    ouvido = VoskEars("modelo")
+    ouvido.model = object()  # type: ignore[assignment]
+    entregues: list = []  # o som, um `None` ao fechar e o silêncio de partida
+    monkeypatch.setattr(ouvido.blocos, "put_nowait", entregues.append)
+    reconhecedor = SimpleNamespace(AcceptWaveform=lambda bloco: False)
+    vosk = SimpleNamespace(KaldiRecognizer=lambda *_: reconhecedor)
+    monkeypatch.setitem(sys.modules, "vosk", vosk)
+    som = tom(60, -6.0) + tom(1000, -30.0)
+
+    class Captura:
+        def __init__(self, callback=None, **_) -> None:
+            self.callback = callback
+
+        def __enter__(self):
+            if self.callback:
+                for i in range(0, len(som) - BLOCO, BLOCO):
+                    self.callback(som[i : i + BLOCO, None], BLOCO, None, None)
+                ouvido.close()
+            return self
+
+        def __exit__(self, *_) -> None: ...
+
+    list(ouvido.umaCaptura(SimpleNamespace(InputStream=Captura)))
+    ouviu = np.frombuffer(b"".join(entregues[4 : entregues.index(None)]), dtype=np.int16) / 32768
+    assert nivel(ouviu) == pytest.approx(-30.0, abs=0.5)
 
 
 class TestVigia:

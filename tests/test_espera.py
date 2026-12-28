@@ -102,6 +102,25 @@ def testVozQueDemoraASintetizarTambemContaComoEspera(cena) -> None:
     assert len(ditas) == 1
 
 
+def testRespostaQueJaComecouNaoLevaAFraseNoMeio(cena, monkeypatch) -> None:
+    """A voz trava entre um bloco e outro: "deixa eu ver" ali cortaria a resposta."""
+    locutor, voz, placa, ditas = cena
+
+    def aosPedacos(texto: str):
+        bloco = SpeechChunk(audio=b"\x01\x00" * 300, format=FORMATO)
+        yield bloco
+        yield bloco  # o acabamento segura sempre o ultimo que chegou
+        time.sleep(PRAZO * 2)
+        yield bloco
+
+    monkeypatch.setattr(voz, "synthesize", aosPedacos)
+    locutor.esperarResposta()
+    locutor.say("A resposta.")
+    locutor.endTurn()
+    assert locutor.waitUntilIdle(5)
+    assert placa.sons and ditas == []
+
+
 def testARespostaVemDepoisDaFraseEJaSintetizada(cena, recorder) -> None:
     locutor, voz, placa, ditas = cena
     locutor.esperarResposta()

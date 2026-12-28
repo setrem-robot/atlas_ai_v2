@@ -1,0 +1,54 @@
+# Teste do detector do nome: sim = chama a Atlas, nao = não chama. Fora do treino.
+sim	Atlas!
+sim	Atlas?
+sim	Ei, Atlas.
+sim	Oi, Atlas!
+sim	Ô Atlas!
+sim	Atlas, me ajuda aqui.
+sim	Atlas, liga a luz do laboratório.
+sim	Atlas, qual é a capital da França?
+sim	Atlas, conta uma história curta.
+sim	Atlas, quem descobriu o Brasil?
+sim	Atlas, você está me ouvindo?
+sim	Atlas, quantos planetas existem?
+sim	Atlas, fala mais alto, por favor.
+sim	Bom dia, Atlas!
+sim	Então, Atlas, o que você acha disso?
+sim	Atlas, traduz bom dia para o inglês.
+sim	Pessoal, olha só: Atlas, se apresenta para a turma.
+sim	Atlas, para!
+nao	A classe já começou.
+nao	Essa aula é da classe de cálculo.
+nao	Ele ficou lá atrás.
+nao	Atrás da porta tem uma cadeira.
+nao	Quero mais um café, por favor.
+nao	Mais tarde a gente conversa.
+nao	As aulas voltam na segunda.
+nao	Até as sete horas eu fico aqui.
+nao	Ela tá lá no fundo da sala.
+nao	Tá, mas e agora?
+nao	Altas horas da noite e eu estudando.
+nao	As notas altas foram poucas.
+nao	Os atletas chegaram cedo.
+nao	O atleta correu muito.
+nao	Atual, só o segundo capítulo.
+nao	Os dados atuais estão na planilha.
+nao	A alta do dólar atrapalhou.
+nao	Aplausos para a turma!
+nao	A praça fica ali na frente.
+nao	O Lucas não veio hoje.
+nao	Tomás, vem cá!
+nao	Ana, traz as chaves.
+nao	Nicolas, abre a janela.
+nao	Às vezes o atraso é do ônibus.
+nao	Eu acho que as placas chegaram.
+nao	Passa as folhas para trás.
+nao	Abre o livro de geografia no mapa.
+nao	Ele fez a tarefa às pressas.
+nao	A tela às vezes apaga.
+nao	Atlântico é um oceano.
+nao	Oito e meia a gente sai.
+nao	Vamos almoçar no restaurante da esquina?
+nao	Alexa, toca uma música.
+nao	Ok Google, que horas são?
+nao	Fala mais baixo, tem gente estudando.

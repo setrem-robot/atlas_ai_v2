@@ -370,10 +370,14 @@ class Application:
         """
         if self.assistant.isBusy or not self.speaker.waitUntilIdle(0):
             return
-        logger.info("ouvi meu nome")
-        self.nomeNoMeio = True
-        self.bus.publish(ListeningChanged(active=True))
-        self.perguntarSeFicouNoAr()
+        if not self.nomeNoMeio:
+            logger.info("ouvi meu nome")
+            self.nomeNoMeio = True
+            self.bus.publish(ListeningChanged(active=True))
+        # So o som ouviu: pode ser engano, e "Oi?" sairia para ninguem. Se o Vosk
+        # escrever o nome nesta frase, o aviso chega de novo.
+        if not getattr(self.ears, "soPeloSom", False):
+            self.perguntarSeFicouNoAr()
 
     def aoSumirONome(self) -> None:
         """A frase do nome acabou em nada: ninguem esta esperando resposta."""

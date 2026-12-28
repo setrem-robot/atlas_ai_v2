@@ -445,6 +445,24 @@ class TestPlacaQueChegaDepois:
         assert list(mic.frases()) == []
         assert esperas == [1.0, 2.0, 4.0, 1.0]
 
+    def testOVoskAvisaNaPrimeiraVezQueNaoAbre(self, som, monkeypatch) -> None:
+        ouvido, esperas = voskComRelogio(monkeypatch, lambda ouvido, _: ouvido.close())
+        avisos: list[bool] = []
+        ouvido.aoMudarMicrofone(avisos.append)
+        assert list(ouvido.escutar()) == []
+        assert len(esperas) == 1
+        assert avisos == [False]
+
+    def testOWhisperAvisaNaPrimeiraVezQueNaoAbre(self, som, monkeypatch) -> None:
+        """Não abrir já é falta de microfone: a tela não espera a segunda tentativa."""
+        mic = Microfone(limiar=0.02)
+        avisos: list[bool] = []
+        mic.insistencia.aoMudar = avisos.append
+        esperas = anotarEsperas(monkeypatch, mic.insistencia, lambda _: mic.fechar())
+        assert list(mic.frases()) == []
+        assert len(esperas) == 1
+        assert avisos == [False]
+
     def testAVozVoltaNaFalaSeguinte(self, som) -> None:
         sink = SoundDeviceSink(None, resolver=lambda: 7)
         for _ in range(5):
@@ -778,6 +796,35 @@ def testOAcessoAosDispositivosContaComoMudanca(tmp_path, monkeypatch) -> None:
     antes = placasMod.retrato()
     monkeypatch.setattr("os.access", lambda no, modo: True)
     assert placasMod.retrato() != antes
+
+
+class TestQuandoRefazerALista:
+    @pytest.fixture
+    def lista(self, som, monkeypatch) -> placasMod.Placas:
+        monkeypatch.setattr(placasMod, "OLHAR_S", 0.0)
+        return placasMod.placas
+
+    def testSoDepoisDeDuasOlhadasIguais(self, som, lista) -> None:
+        """Plugar muda várias coisas em sequência, e cada lista fecha o microfone."""
+        som.plugada = True
+        assert not lista.novidade()
+        som.caixa = False
+        assert not lista.novidade(), "ainda estava mudando"
+        assert lista.novidade()
+
+    def testComAEscutaPausadaNaoOlhaAsPlacas(self, som, lista) -> None:
+        """Ela está falando: soltar o som agora cortaria a frase."""
+        som.plugada = True
+        assert not any(lista.chamando(olhar=False) for _ in range(3))
+        assert [lista.chamando(olhar=True) for _ in range(2)] == [False, True]
+
+    def testCadaMudancaAvisaUmaVezSo(self, som, lista) -> None:
+        avisos: list[int] = []
+        lista.aoMudar = lambda: avisos.append(1)
+        som.plugada = True
+        assert lista.refazer()
+        assert lista.refazer(), "logo depois de uma mudança ele insiste"
+        assert avisos == [1]
 
 
 class TestAVozMudaNaoEncheOLog:
