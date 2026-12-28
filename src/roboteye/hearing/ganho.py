@@ -13,6 +13,7 @@ import contextlib
 import re
 import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -119,10 +120,12 @@ def descerUmDegrau() -> None:
 class VigiaDoEstouro:
     """Conta o estouro de uma captura. Placa trocada abre outra, e outro vigia."""
 
-    def __init__(self, queixas: set[str]) -> None:
+    def __init__(self, queixas: set[str], aoBaixar: Callable[[], None] | None = None) -> None:
         #: O que já foi para o log. É de quem abre a captura: reabrir o
         #: microfone não repete a linha.
         self.queixas = queixas
+        #: Avisado, fora da thread do áudio, a cada degrau que desceu.
+        self.aoBaixar = aoBaixar
         self.desistiu = False
         self.baixando: threading.Thread | None = None
         self.esquecer()
@@ -156,8 +159,13 @@ class VigiaDoEstouro:
     def baixar(self) -> None:
         try:
             descerUmDegrau()
-        except SemGanho as motivo:
+            if self.aoBaixar is not None:
+                self.aoBaixar()
+        except Exception as exc:
+            # Amplo de propósito: qualquer falha não tratada mataria só esta
+            # thread, e o estouro abriria outra a cada 2 s, para sempre.
             self.desistiu = True
-            if str(motivo) not in self.queixas:
-                self.queixas.add(str(motivo))
+            motivo = str(exc) if isinstance(exc, SemGanho) else f"erro {type(exc).__name__}"
+            if motivo not in self.queixas:
+                self.queixas.add(motivo)
                 logger.warning("microfone estourando, e o ganho fica como esta: %s", motivo)

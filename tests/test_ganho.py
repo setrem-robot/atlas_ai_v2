@@ -220,6 +220,51 @@ def testAmixerTravadoNaoSeguraOAudio(ouvido, placa, monkeypatch, caplog) -> None
     assert caplog.text.count("TimeoutExpired") == 1
 
 
+def testRespostaQueNaoETextoDesisteUmaVez(ouvido, placa, caplog) -> None:
+    placa.amixer(f"#!/bin/bash\necho x >> {placa.pasta}/chamadas\nprintf '\\xff\\xfe'\n")
+    ouvido.ouvir(*[CORTADO] * 4)
+    assert len(placa.chamadas) == 1
+    assert caplog.text.count("o ganho fica como esta") == 1
+
+
+@pytest.mark.parametrize(
+    ("configurado", "sala", "esperado"),
+    [(None, 0.01, 0.025), (None, 0.5, 0.2), (0.2, 0.01, 0.2)],
+    ids=["sala mais baixa", "alguem falando nao sobe", "limiar da configuracao fica"],
+)
+def testGanhoQueDesceuRefazOLimiarDoWhisper(placa, configurado, sala, esperado) -> None:
+    mic = Microfone(limiar=configurado)
+    mic.limiar = 0.2  # medido com o ganho alto
+
+    class Captura:
+        def __init__(self, callback=None, **_) -> None:
+            self.callback = callback
+
+        def __enter__(self):
+            mic.calibrar = False
+            for i in range(0, len(CORTADO) - BLOCO, BLOCO):
+                if self.callback:
+                    self.callback(CORTADO[i : i + BLOCO, None], BLOCO, None, None)
+            esperarOAmixer()
+            mic.descartarPendentes()
+            som = np.full(BLOCO, sala, dtype=np.float32)
+            if self.callback:
+                threading.Thread(target=self.entregar, args=(som,), daemon=True).start()
+            return self
+
+        def entregar(self, som) -> None:
+            for _ in range(60):
+                mic.blocos.put(som)
+                time.sleep(0.005)
+            mic.fechar()
+
+        def __exit__(self, *_) -> None: ...
+
+    list(mic.umaCaptura(type("sd", (), {"InputStream": Captura})))
+    assert placa.ganho == 12
+    assert mic.limiar == pytest.approx(esperado, abs=0.001)
+
+
 def testComDuasPlacasGravandoNaoMexeEmNenhuma(ouvido, placa, caplog) -> None:
     placa.gravando(0, 2)
     ouvido.ouvir(CORTADO)

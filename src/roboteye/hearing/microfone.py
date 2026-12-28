@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import queue
 import time
 from collections import deque
@@ -245,6 +246,10 @@ class Microfone:
         #: Acima disto conta como fala. None faz medir a sala no arranque.
         self.limiar = limiar if limiar is not None else 0.0
         self.calibrar = limiar is None
+        #: O ganho desceu, e o limiar medido antes ficou alto demais. Um limiar
+        #: escolhido na configuração não é remedido.
+        self.remedir = False
+        self.limiarFixo = limiar is not None
         #: Silêncio que fecha a frase. Ver o comentário sobre a vírgula.
         self.silencio = int(silencioS * TAXA / BLOCO)
         #: Curto demais é ruído — uma porta, uma cadeira, uma tosse.
@@ -336,7 +341,7 @@ class Microfone:
 
     def umaCaptura(self, sd) -> Iterator[np.ndarray]:
         """Uma sessão de captura, do `open` até o dispositivo parar."""
-        estouro = VigiaDoEstouro(self.queixasDoGanho)
+        estouro = VigiaDoEstouro(self.queixasDoGanho, self.ganhoBaixou)
 
         def receber(entrada, quadros, tempo, status) -> None:
             if status:
@@ -398,7 +403,10 @@ class Microfone:
         except Exception as exc:
             logger.debug("aviso de fim de frase falhou: %s", exc)
 
-    def medirASala(self) -> bool:
+    def ganhoBaixou(self) -> None:
+        self.remedir = not self.limiarFixo
+
+    def medirASala(self, teto: float = math.inf) -> bool:
         """Escolhe o limiar a partir do ruído que esta sala realmente tem.
 
         Devolve `False` quando não chegou amostra nenhuma — o limiar fica no
@@ -408,6 +416,8 @@ class Microfone:
         condicionado não virar pergunta, baixo o bastante para uma criança
         falando a um metro passar. O piso existe para uma sala anecoica não
         deixar o limiar em zero, onde qualquer estalo acordaria o robô.
+
+        O limiar não passa do `teto`: ao remedir, alguém pode estar falando.
         """
         # A saudacao de arranque fala justamente agora, e falar pausa a escuta —
         # entao os primeiros segundos nao tem bloco nenhum para medir. Esperar
@@ -436,12 +446,12 @@ class Microfone:
             amostras.append(float(np.sqrt(np.mean(bloco**2))))
 
         if not amostras:
-            self.limiar = 0.02
+            self.limiar = min(teto, 0.02)
             logger.warning("nao consegui medir o ruido da sala; usando 0.02")
             return False
 
         ruido = float(np.percentile(amostras, 95))
-        self.limiar = max(0.015, ruido * 2.5)
+        self.limiar = min(teto, max(0.015, ruido * 2.5))
         logger.info("ruido da sala %.4f; falar comeca em %.4f", ruido, self.limiar)
         return True
 
@@ -459,6 +469,10 @@ class Microfone:
         while not self.fechado:
             if placas.chamando(olhar=not self.pausado):
                 return  # a lista precisa ser refeita: ver `atender`
+            if self.remedir and not falando:
+                self.remedir = False
+                self.medirASala(teto=self.limiar)
+                ultimoBloco = time.monotonic()
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
