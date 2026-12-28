@@ -103,6 +103,51 @@ O silêncio que fecha a frase (`conf/model.conf`, regras 2 e 3) **fica em 0,5 e
 parte de teste em pt_br, Google, licença CC BY 4.0. Só para medir: não entrou em
 treino nem está no repositório.
 
+### O detector do nome (28/12/2026, desligado de fábrica)
+
+`hearing/nomeSom.py`: uma rede pequena confere pelo som o nome que o Vosk
+escreveu no parcial. Sem ela concordar a face não vira; com muita certeza, vira
+sozinha. Se faltar modelo ou `onnxruntime`, ou se ela falhar, fica só o Vosk.
+
+Medido no PC com a classe do robô, em blocos de 30 ms, em 8 vozes que ela não
+ouviu no treino. Cada célula: nome pego / frase parecida que virou a face.
+
+| cena | só o Vosk | os dois juntos |
+|---|---|---|
+| limpo | 99% / 12% | 98% / 0% |
+| perto, ruído a 15 dB / 5 dB | 94% / 11%, 81% / 18% | 95% / 2%, 86% / 4% |
+| longe, ruído a 10 dB / 5 dB / 0 dB | 81% / 25%, 66% / 25%, 44% / 22% | 89% / 6%, 78% / 7%, 60% / 2% |
+| zumbido, voz a -20 / -30 / -40 dBFS | 100% / 11%, 99% / 12%, 98% / 13% | 99% / 2%, 97% / 1%, 97% / 2% |
+| zumbido, longe, voz a -30 dBFS | 93% / 19% | 96% / 5% |
+| alarmes em 3,5 h do FLEURS | 24 (6,9 por hora) | 6 (1,7 por hora) |
+
+Ressalvas:
+
+- **O ganho é na reação, não no entendimento.** A frase fechada continua decidida
+  pelo texto do Vosk: de longe ela pode virar a face e ainda errar a pergunta.
+- Vozes sintéticas e eco simulado; nenhuma pessoa na sala, nem o microfone do robô.
+- 24 contra 6 alarmes é pouca amostra. Na primeira conta, em lote e com os limiares
+  escolhidos em metade dos dados e medidos na outra, foram 24 contra 4.
+- Os limiares desta tabela (`SOZINHA`, `CONFIRMA`) foram escolhidos nestes mesmos
+  dados, e com voz limpa ou zumbido ela perde até 2 pontos.
+- CPU, RAM e atraso no Pi: falta medir, com `scripts/medir-nome.py`. No PC, 45 MiB,
+  3% de um núcleo e 2,2 ms por nota.
+
+Instalar: `./scripts/baixar-modelo-escuta.sh --nome` (confere o hash; nada é
+baixado no arranque) e `ROBOTEYE_HEARING_NOME_DETECTOR=true` no `.env`.
+
+| arquivo | origem | licença | sha256 |
+|---|---|---|---|
+| `models/escuta/nome/melspectrogram.onnx` | openWakeWord v0.5.1, conta de espectro, sem treino | Apache-2.0 | `ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f` |
+| `models/escuta/nome/embedding_model.onnx` | openWakeWord v0.5.1, refeito do `speech_embedding` do Google (TFHub) | Apache-2.0 | `70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f` |
+| `src/roboteye/hearing/nome-atlas.npz` | treinado aqui, 134 mil pesos | a do projeto | `71095a4f22d19f3382c28f78db7fd56ea0db6fbb9ad9404403059f6c7a3864aa` |
+
+O README do openWakeWord põe os *modelos prontos* dele em CC BY-NC-SA, por causa
+dos dados de treino, e declara o extrator à parte, como Apache-2.0 do Google. Aqui
+só entra o extrator. A rede do nome foi treinada com 9.000 clipes sintéticos:
+Kokoro (Apache-2.0) e as vozes `cadu` e `faber` do Piper (CC0), com sala, ruído e
+zumbido gerados. Ficaram fora do treino o FLEURS, o ruído do Pi e as vozes do teste.
+
 ### Onde está
 
 - Release **[`vosk-pt-atlas-v1`](https://github.com/setrem-robot/atlas_ai_v2/releases/tag/vosk-pt-atlas-v1)**:
@@ -404,6 +449,7 @@ kill -KILL $(systemctl show -p MainPID --value roboteye)
 ## Voltar atrás
 
 - Escuta: `ROBOTEYE_HEARING_VOSK_MODEL=vosk-pt-grande` no `.env`.
+- Detector do nome: `ROBOTEYE_HEARING_NOME_DETECTOR=false`.
 - LLM: `ROBOTEYE_LLM_MODEL=gemma3:1b`, `ROBOTEYE_LLM_PROMPT_CURTO=false` (o
   `gemma3:1b` saiu do Pi em 22/11: `ollama pull gemma3:1b` antes).
 - Código: o reaquecimento não tem chave; reverter o commit

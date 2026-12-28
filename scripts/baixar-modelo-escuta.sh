@@ -13,6 +13,7 @@
 #   ./scripts/baixar-modelo-escuta.sh              Vosk pequeno, 52 MB (padrão)
 #   ./scripts/baixar-modelo-escuta.sh --grande     Vosk grande (1,6 GB)
 #   ./scripts/baixar-modelo-escuta.sh --atlas      vosk-pt-atlas, o do robô (300 MB)
+#   ./scripts/baixar-modelo-escuta.sh --nome       extratores do detector do nome (3 MB)
 #   ./scripts/baixar-modelo-escuta.sh --whisper    Whisper "base"
 #   ./scripts/baixar-modelo-escuta.sh --tiny       Whisper "tiny", mais rápido
 #   ./scripts/baixar-modelo-escuta.sh --ambos      os dois, para trocar sem rede
@@ -42,11 +43,33 @@ URL_GRANDE="https://alphacephei.com/vosk/models/vosk-model-pt-fb-v0.1.1-20220516
 # TREINO-E-OTIMIZACAO.md. Usar com ROBOTEYE_HEARING_VOSK_MODEL=vosk-pt-atlas.
 URL_ATLAS="https://github.com/setrem-robot/atlas_ai_v2/releases/download/vosk-pt-atlas-v1/vosk-pt-atlas.zip"
 
+# Extratores do openWakeWord (Apache-2.0) para ROBOTEYE_HEARING_NOME_DETECTOR.
+# Conferidos pelo hash: ver "O detector do nome" em TREINO-E-OTIMIZACAO.md.
+URL_NOME="https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
+HASH_MEL="ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f"
+HASH_TRACOS="70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f"
+
 URL="${URL_PEQUENO}"
 FORCAR=false
 
 log() { echo "    $*"; }
 fail() { echo "[erro] $*" >&2; exit 1; }
+
+baixarNome() {
+    local tmp
+    mkdir -p "${ESCUTA_DIR}/nome"
+    while read -r arquivo hash; do
+        tmp="$(mktemp)"
+        curl -fL --progress-bar -o "${tmp}" "${URL_NOME}/${arquivo}" || fail "download falhou"
+        echo "${hash}  ${tmp}" | sha256sum -c --quiet || fail "${arquivo}: hash diferente do registrado"
+        install -m 644 "${tmp}" "${ESCUTA_DIR}/nome/${arquivo}"
+        rm -f "${tmp}"
+    done <<EOF
+melspectrogram.onnx ${HASH_MEL}
+embedding_model.onnx ${HASH_TRACOS}
+EOF
+    log "pronto: ${ESCUTA_DIR}/nome; ligue com ROBOTEYE_HEARING_NOME_DETECTOR=true no .env"
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -55,11 +78,12 @@ while [[ $# -gt 0 ]]; do
         # baixava por cima do pequeno, em vosk-pt.
         --grande)  URL="${URL_GRANDE}"; DESTINO="${ESCUTA_DIR}/vosk-pt-grande"; USAR_VOSK=true; shift ;;
         --atlas)   URL="${URL_ATLAS}"; DESTINO="${ESCUTA_DIR}/vosk-pt-atlas"; USAR_VOSK=true; shift ;;
+        --nome)    baixarNome; exit 0 ;;
         --whisper) USAR_WHISPER=true; USAR_VOSK=false; shift ;;
         --tiny)    USAR_WHISPER=true; USAR_VOSK=false; TAMANHO="tiny"; shift ;;
         --ambos)   USAR_WHISPER=true; USAR_VOSK=true; shift ;;
         --forcar)  FORCAR=true; shift ;;
-        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *)         fail "opção desconhecida: $1 (use --help)" ;;
     esac
 done

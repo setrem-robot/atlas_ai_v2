@@ -581,6 +581,9 @@ class HearingSettings:
     #: Nome que acorda o robo. Vazio faz ele responder a tudo que ouvir — util
     #: para testar, ruim numa sala com gente conversando.
     wakeWord: str = "atlas"
+    #: Confere o nome tambem pelo som, com uma rede pequena: menos virada a toa
+    #: com palavra parecida. So no vosk e so para "atlas". Ver `hearing/nomeSom.py`.
+    nomeDetector: bool = False
     #: Segundos que a Atlas continua ouvindo depois de ser chamada, aceitando a
     #: pergunta seguinte sem o nome. 0 exige o nome em toda frase.
     janelaS: float = 8.0
@@ -603,6 +606,7 @@ class HearingSettings:
             cpuThreads=getInt("HEARING_THREADS", 3, minimum=1),
             device=getStr("HEARING_DEVICE", "auto"),
             wakeWord=getTexto("WAKE_WORD", "atlas"),
+            nomeDetector=getBool("HEARING_NOME_DETECTOR", False),
             janelaS=getFloat("WAKE_JANELA", 8.0, minimum=0.0),
             respostaAoChamado=getTexto("WAKE_RESPOSTA", "Oi?"),
             esperaDoChamadoS=getFloat("WAKE_ESPERA", 3.0, minimum=0.5),
