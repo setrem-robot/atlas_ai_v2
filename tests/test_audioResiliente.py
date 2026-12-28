@@ -445,6 +445,14 @@ class TestPlacaQueChegaDepois:
         assert list(mic.frases()) == []
         assert esperas == [1.0, 2.0, 4.0, 1.0]
 
+    def testOVoskAvisaNaPrimeiraVezQueNaoAbre(self, som, monkeypatch) -> None:
+        ouvido, esperas = voskComRelogio(monkeypatch, lambda ouvido, _: ouvido.close())
+        avisos: list[bool] = []
+        ouvido.aoMudarMicrofone(avisos.append)
+        assert list(ouvido.escutar()) == []
+        assert len(esperas) == 1
+        assert avisos == [False]
+
     def testOWhisperAvisaNaPrimeiraVezQueNaoAbre(self, som, monkeypatch) -> None:
         """Não abrir já é falta de microfone: a tela não espera a segunda tentativa."""
         mic = Microfone(limiar=0.02)

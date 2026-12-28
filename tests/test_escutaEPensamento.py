@@ -28,7 +28,7 @@ import pytest
 
 from roboteye import app as appMod
 from roboteye.app import Application
-from roboteye.config import FaceSettings
+from roboteye.config import FaceSettings, Settings
 from roboteye.core.assistant import Assistant
 from roboteye.core.events import (
     ErrorOccurred,
@@ -39,6 +39,7 @@ from roboteye.core.events import (
 )
 from roboteye.face.app import FaceApp
 from roboteye.llm.memory import ConversationMemory
+from roboteye.speech import placas as placasMod
 from roboteye.speech import speaker as speakerMod
 from roboteye.speech.speaker import Speaker
 
@@ -96,6 +97,18 @@ def testAFaceNasceAntesDosAvisosDoArranque(monkeypatch, modo) -> None:
     assert ordem == ["face", "arranque"]
 
 
+def testPlacaQueMudaFazAVozConferirACaixa(monkeypatch, engine, sink) -> None:
+    """Sem esta ligação, a tela só saberia da caixa na próxima frase."""
+    placas = placasMod.Placas()
+    monkeypatch.setattr(appMod, "placas", placas)
+    monkeypatch.setattr(appMod, "createLlmClient", lambda *_: None)
+    monkeypatch.setattr(appMod, "createTtsEngine", lambda *_, **__: engine)
+    monkeypatch.setattr(appMod, "createAudioSink", lambda *_: sink)
+    monkeypatch.setattr(appMod, "createEars", lambda *_: None)
+    robo = Application.build(Settings())
+    assert placas.aoMudar == robo.speaker.conferirSaida
+
+
 class LocutorFalso:
     calado = True
     fimsDeTurno = 0
@@ -121,8 +134,6 @@ def app(bus: EventBus):
     modelo de voz, de escuta e cliente de LLM para exercitar quatro assinaturas
     de evento.
     """
-    from roboteye.config import Settings
-
     aplicacao = object.__new__(Application)
     aplicacao.settings = Settings.fromEnv(envFile=None)
     aplicacao.bus = bus
@@ -156,6 +167,13 @@ class TestAFraseDeEsperaNaoEntraNoMicrofone:
         ordem = self.anotar(app)
         bus.publish(ErrorOccurred(message="modelo caiu", source="llm"))
         assert ordem[0] == "desarma" and ordem[-1] == "retoma"
+
+    def testNoErroDesarmaMesmoComSomSaindo(self, app, bus: EventBus) -> None:
+        """O microfone espera o som acabar, mas a frase não pode sair depois dele."""
+        ordem = self.anotar(app)
+        app.speaker.calado = False
+        bus.publish(ErrorOccurred(message="modelo caiu", source="llm"))
+        assert ordem == ["desarma"]
 
 
 class TestAEscutaParaEnquantoElaPensa:
