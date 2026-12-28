@@ -445,8 +445,10 @@ class Microfone:
                 break
             amostras.append(float(np.sqrt(np.mean(bloco**2))))
 
+        if not amostras and teto < math.inf:
+            return False  # já havia um limiar medido, e ele vale mais que o de emergência
         if not amostras:
-            self.limiar = min(teto, 0.02)
+            self.limiar = 0.02
             logger.warning("nao consegui medir o ruido da sala; usando 0.02")
             return False
 
@@ -469,10 +471,6 @@ class Microfone:
         while not self.fechado:
             if placas.chamando(olhar=not self.pausado):
                 return  # a lista precisa ser refeita: ver `atender`
-            if self.remedir and not falando:
-                self.remedir = False
-                self.medirASala(teto=self.limiar)
-                ultimoBloco = time.monotonic()
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
@@ -494,6 +492,15 @@ class Microfone:
             self.insistencia.conferir()
             if bloco is None:
                 break
+
+            # Só com som chegando e ela calada: medir durante uma resposta longa
+            # não pega áudio nenhum. Se mesmo assim falhar, tenta de novo depois.
+            if self.remedir and not falando and not self.pausado:
+                self.remedir = False
+                if not self.medirASala(teto=self.limiar):
+                    self.remedir = True
+                ultimoBloco = time.monotonic()
+                continue
 
             temVoz = float(np.sqrt(np.mean(bloco**2))) > self.limiar
 

@@ -6,6 +6,7 @@ O `amixer` daqui é um programa de mentira no PATH, que guarda o ganho num arqui
 from __future__ import annotations
 
 import logging
+import queue
 import sys
 import threading
 import time
@@ -263,6 +264,42 @@ def testGanhoQueDesceuRefazOLimiarDoWhisper(placa, configurado, sala, esperado) 
     list(mic.umaCaptura(type("sd", (), {"InputStream": Captura})))
     assert placa.ganho == 12
     assert mic.limiar == pytest.approx(esperado, abs=0.001)
+
+
+@pytest.mark.parametrize("antes", [[], [0.03]], ids=["ela ja falava", "ela comeca na medicao"])
+def testRespostaLongaNaoEstragaOLimiarDoWhisper(monkeypatch, antes) -> None:
+    """O ganho desceu e ela falou mais de 20 s: o ruído da sala virava pergunta."""
+    ELA_FALA = None
+    roteiro = iter([*antes, *[ELA_FALA] * 50, *[0.03] * 500])
+    mic = Microfone(limiar=None)
+    mic.limiar = 0.2
+    mic.ganhoBaixou()
+    mic.pausado = not antes
+    limiares: list[float] = []
+
+    class Fila:
+        def get(self, timeout=None):
+            limiares.append(mic.limiar)
+            nivel = next(roteiro, "fim")
+            if nivel == "fim":
+                mic.fechado = True
+                return None
+            mic.pausado = nivel is ELA_FALA
+            if mic.pausado:
+                raise queue.Empty
+            return np.full(BLOCO, nivel, dtype=np.float32)
+
+        def get_nowait(self):
+            raise queue.Empty
+
+    mic.blocos = Fila()  # type: ignore[assignment]
+    relogio = type("time", (), {"sleep": lambda _: None, "monotonic": time.monotonic})
+    monkeypatch.setattr("roboteye.hearing.microfone.time", relogio)
+    monkeypatch.setattr("roboteye.hearing.microfone.placas.pedido", False)
+
+    assert list(mic.cortarEmFrases()) == []
+    assert min(limiares) == pytest.approx(0.075, abs=0.001)
+    assert mic.limiar == pytest.approx(0.075, abs=0.001)
 
 
 def testComDuasPlacasGravandoNaoMexeEmNenhuma(ouvido, placa, caplog) -> None:
