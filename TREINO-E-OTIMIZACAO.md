@@ -131,7 +131,9 @@ Ressalvas:
 - Os limiares desta tabela (`SOZINHA`, `CONFIRMA`) foram escolhidos nestes mesmos
   dados, e com voz limpa ou zumbido ela perde até 2 pontos.
 - CPU, RAM e atraso no Pi: falta medir, com `scripts/medir-nome.py`. No PC, 45 MiB,
-  3% de um núcleo e 2,2 ms por nota.
+  3% de um núcleo e 2,2 ms por nota. Esse script mede só o detector, que no robô
+  divide o fio com o Vosk: antes de ligar, medir também o robô inteiro
+  (`scripts/medir-pi.sh` e perguntas de verdade, com e sem ele).
 
 A nota do nome continua alta por uns 0,7 s: sem ignorar os primeiros 0,3 s depois
 que a frase fecha (`RESTO_S`), chamar só "Atlas" virava a face duas vezes em 48 de

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Mede no Pi, em ~1 min, o que o detector do nome gasta: CPU, RAM e atraso.
 
+**Isto é só o detector.** No robô ele roda no fio que alimenta o Vosk, e as duas
+contas se somam: resultado bom aqui não garante folga. Antes de deixar ligado,
+meça também o robô inteiro, com `scripts/medir-pi.sh` e perguntas de verdade.
+
 Não abre o microfone nem mexe no robô: passa 25 s de ruído pelo detector no ritmo
 do microfone (30 ms por bloco), duas vezes. Na segunda, pergunte algo à Atlas, para
 ver a conta com ela respondendo.
@@ -60,7 +64,9 @@ def main() -> None:
     medir(som, blocos)
     input("2) faça uma pergunta comprida à Atlas e aperte Enter assim que ela começar: ")
     medir(som, blocos)
-    print("Bom: 95% abaixo de 30 ms e atraso perto de 0 nas duas.")
+    print("95% acima de 30 ms, ou atraso crescendo: não ligue.")
+    print("Abaixo disso ainda não garante folga: falta somar o Vosk, que roda no mesmo fio.")
+    print("Antes de deixar ligado, meça o robô inteiro (scripts/medir-pi.sh) com e sem ele.")
 
 
 if __name__ == "__main__":
