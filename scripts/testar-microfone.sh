@@ -103,8 +103,15 @@ for i, valor in enumerate(por_segundo):
 # da conta porque o filtro parte do zero, e ali o zumbido passa por voz.
 blocos = limpo[TAXA // 10 :]
 blocos = blocos[: len(blocos) // BLOCO * BLOCO].reshape(-1, BLOCO)
-fundo, voz = np.percentile(np.sqrt((blocos**2).mean(axis=1)), [10, 90])
-variacao = voz / max(fundo, 1e-9)
+energia = np.sqrt((blocos**2).mean(axis=1))
+# Zero puro é som que a placa não entregou, e não o fundo da sala: contado, o
+# chiado de um microfone mudo pareceria voz perto dele. O piso é para quando
+# sobra quase nada, como um bit solto.
+com_som = sinal[TAXA // 10 :][: blocos.size].reshape(-1, BLOCO).any(axis=1)
+if com_som.any():
+    energia = energia[com_som]
+fundo, voz = np.percentile(energia, [10, 90])
+variacao = voz / max(fundo, 1e-4)
 print()
 print(f"  fundo {fundo:.4f} | voz {voz:.4f} | variacao {variacao:.1f}x")
 print(f"  no topo {no_topo:.1%} das amostras (acima de {MUITAS:.0%} estraga a voz)")
@@ -115,8 +122,9 @@ print()
 # Medido com o zumbido do robô: sem voz dá até 1,5; voz a -40 dBFS, de 8 para
 # cima; a -50, que já é longe demais, de 3 a 5.
 if no_topo > MUITAS:
-    print("  ESTOURANDO. O som chega cortado, e o robo entende errado. Com o robo ligado")
-    print("  ele baixa o ganho sozinho; para acertar agora: sudo ./scripts/configurar-audio.sh")
+    print("  ESTOURANDO. O som chega cortado, e o robo entende errado.")
+    print("    1. afaste a boca do microfone")
+    print("    2. ligue o robo e fale com ele: ele baixa o ganho sozinho")
 elif variacao >= 4:
     print("  MICROFONE OK — sua voz se destaca bem do fundo.")
 elif variacao >= 2:

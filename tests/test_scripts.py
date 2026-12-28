@@ -124,6 +124,44 @@ def testOVereditoDoMicrofone(tmp_path: Path, vozDb: float | None, esperado: str)
     assert "Placa USB (48000 Hz)" in tela
 
 
+def comZerosNoComeco(segundos: int, vozDb: float | None = None) -> np.ndarray:
+    som = somDoRobo(vozDb)
+    som[: segundos * 16000] = 0
+    return som
+
+
+def bitsSoltos(passo: int) -> np.ndarray:
+    som = np.zeros(10 * 16000)
+    som[5000::passo] = 1 / 32768
+    return som
+
+
+@pytest.mark.parametrize(
+    "som",
+    [
+        comZerosNoComeco(1),
+        comZerosNoComeco(2),
+        bitsSoltos(200000),
+        bitsSoltos(2500),
+        np.zeros(10 * 16000),
+    ],
+    ids=["1 s de zeros", "2 s de zeros", "um bit solto", "bits soltos", "so zeros"],
+)
+def testZerosNaoViramVoz(tmp_path: Path, som: np.ndarray) -> None:
+    assert "NAO ESTA CAPTANDO" in rodar(tmp_path, som)[1]
+
+
+def testVozDepoisDosZerosContinuaValendo(tmp_path: Path) -> None:
+    assert "MICROFONE OK" in rodar(tmp_path, comZerosNoComeco(2, vozDb=-35))[1]
+
+
+def testEstourandoNaoMandaMexerNoGanhoAMao(tmp_path: Path) -> None:
+    # O configurar-audio.sh põe um ganho fixo, que pode ser maior que o do robô.
+    _, tela = rodar(tmp_path, somDoRobo(-6))
+    assert "ele baixa o ganho sozinho" in tela
+    assert "configurar-audio" not in tela
+
+
 def testPlacaOcupadaDizParaPararORobo(tmp_path: Path) -> None:
     (tmp_path / "asound" / "card3" / "pcm0c").mkdir(parents=True)
     codigo, tela = rodar(tmp_path, somDoRobo(None), OCUPADA="1")

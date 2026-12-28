@@ -61,7 +61,7 @@ validação ter com o que comparar.
 | 4 | `roboteye` ≤ 1000 MiB; CPU ≤ 50% de um núcleo; `throttled 0x0`; livre ≥ 5 GB (medido: 821 MiB, 43%, 5,7 GB) |
 | 5 | mediana ≤ 2,5 s e pior ≤ 4 s até começar a falar (gemma3:1b: 1,7 s / 3,3 s). O qwen2.5:1.5b sem treino fazia 3,4 s / 5,9 s; o robô usa hoje o `atlas-qwen-r2` |
 | 6 | cada pergunta real lê ≤ 20 tokens |
-| 7 | frase inteira certa ≥ 77% e RAM pico ≤ 600 MiB (medido: 78,6–79,3%, 537 MiB; varia uma frase entre rodadas) |
+| 7 | frase inteira certa ≥ 77% e RAM pico ≤ 600 MiB (medido: 78,6–79,3%, 537 MiB; varia uma frase entre rodadas). O 77% e o medido são de antes do filtro de rede atual: medir de novo, com `--rotulo` novo |
 | 8 | certas ≥ as do modelo em uso, na prova de 72 e no mesmo critério (no antigo: `atlas-qwen-r2` 64, `qwen2.5:1.5b` 42, `gemma3:1b` 34) |
 
 ## O relatório
