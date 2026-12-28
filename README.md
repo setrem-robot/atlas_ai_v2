@@ -800,6 +800,10 @@ ela, sobe o volume e o ganho do microfone, e guarda os níveis para o próximo
 arranque. `--mostrar` lista o que existe sem mudar nada; `--card N` força uma
 placa; `--hdmi` insiste no HDMI.
 
+Se mesmo assim o microfone estourar por uns 2 s seguidos, o robô baixa o ganho da
+placa dele sozinho, um degrau por vez, e anota no log. Ele nunca sobe: para subir,
+rode o script de novo.
+
 Três coisas que ele resolve e que custam horas quando feitas à mão:
 
 - **no Pi 5 não há saída de fone**, e o padrão é o HDMI — que só toca se a tela

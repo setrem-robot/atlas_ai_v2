@@ -55,6 +55,7 @@ from collections.abc import Callable, Iterator
 import numpy as np
 
 from roboteye.hearing.base import HearingError
+from roboteye.hearing.ganho import VigiaDoEstouro
 from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.placas import placas
@@ -262,6 +263,7 @@ class Microfone:
 
         self.filtro = FiltroDeRede(TAXA)
         self.vigia = VigiaDoZumbido()
+        self.queixasDoGanho: set[str] = set()
         self.aoTerZumbido: Callable[[], None] | None = None
         self.blocos: queue.Queue[np.ndarray | None] = queue.Queue(maxsize=200)
         self.pausado = False
@@ -334,6 +336,7 @@ class Microfone:
 
     def umaCaptura(self, sd) -> Iterator[np.ndarray]:
         """Uma sessão de captura, do `open` até o dispositivo parar."""
+        estouro = VigiaDoEstouro(self.queixasDoGanho)
 
         def receber(entrada, quadros, tempo, status) -> None:
             if status:
@@ -346,7 +349,10 @@ class Microfone:
             limpo = self.filtro.aplicar(bloco)
             # Enquanto a Atlas fala, tudo o que chega é a própria voz dela.
             if self.pausado:
+                estouro.esquecer()
                 return
+            # Como veio da placa: a conversão e o filtro escondem o corte.
+            estouro.medir(entrada[:, 0], taxa)
             if self.vigia.medir(bloco, limpo, TAXA) and self.aoTerZumbido is not None:
                 self.aoTerZumbido()
             with contextlib.suppress(queue.Full):

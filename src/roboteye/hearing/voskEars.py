@@ -59,6 +59,7 @@ from pathlib import Path
 import numpy as np
 
 from roboteye.hearing.base import HearingError, Transcricao
+from roboteye.hearing.ganho import VigiaDoEstouro
 from roboteye.hearing.microfone import (
     BLOCO,
     SEM_AUDIO_S,
@@ -150,6 +151,7 @@ class VoskEars:
         self.geracao = placas.geracao
         self.insistencia = Insistencia()
         self.vigia = VigiaDoZumbido()
+        self.queixasDoGanho: set[str] = set()
         self.aoTerZumbido: Callable[[], None] | None = None
         self.taxa = taxa
         #: Pede ao Vosk a confianca de cada palavra. Desligado ate ser medido no
@@ -318,6 +320,7 @@ class VoskEars:
         from vosk import KaldiRecognizer
 
         filtro = FiltroDeRede(self.taxa)
+        estouro = VigiaDoEstouro(self.queixasDoGanho)
 
         def alimentar(entrada, quadros, tempo, status) -> None:
             if status:
@@ -331,7 +334,10 @@ class VoskEars:
             # retomar, tudo o que disse enquanto falava.
             if self.pausado.is_set():
                 self.nivel = 0.0
+                estouro.esquecer()
                 return
+            # Como veio da placa: a conversão e o filtro escondem o corte.
+            estouro.medir(entrada[:, 0], taxa)
             if self.vigia.medir(bruto, bloco, self.taxa) and self.aoTerZumbido is not None:
                 self.aoTerZumbido()
             # Depois do filtro: e o nivel da voz, nao do ronco da sala.
