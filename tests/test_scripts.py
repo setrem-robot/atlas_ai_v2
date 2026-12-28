@@ -46,34 +46,57 @@ def testAcheiAsImportacoesNosDoisTiposDeArquivo() -> None:
     assert "escuta-treino/avaliar.py" in achados
 
 
-def veredito(tmp_path: Path, som: np.ndarray) -> str:
-    """Roda o Python do testar-microfone.sh com um microfone falso."""
-    np.save(tmp_path / "som.npy", som.astype(np.float32)[:, None])
-    (tmp_path / "sounddevice.py").write_text(
-        "import numpy as np\n"
-        f"def rec(*a, **k): return np.load({str(tmp_path / 'som.npy')!r})\n"
-        "def wait(): pass\n",
-        encoding="utf-8",
-    )
+#: Um microfone falso que, como a placa do robô, só grava a 48 kHz.
+SOUNDDEVICE = """
+import os
+from pathlib import Path
+import numpy as np
+SOM = Path(__file__).with_name("som.npy")
+def query_devices(device=None, kind=None):
+    if not SOM.exists():
+        raise ValueError(f"No input device matching {device!r}")
+    return {"name": "Placa USB"} if kind else []
+class InputStream:
+    def __init__(self, samplerate, device, **k):
+        if samplerate != 48000 or device != 3 or "OCUPADA" in os.environ:
+            raise ValueError(f"Device unavailable {device!r}")
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+def rec(quadros, samplerate, channels, dtype, device):
+    som = np.repeat(np.load(SOM), 3)
+    assert (quadros, samplerate, device) == (len(som), 48000, 3)
+    return som[:, None]
+def wait(): pass
+"""
+
+
+def rodar(tmp_path: Path, som: np.ndarray | None, **ambiente: str) -> tuple[int, str]:
+    """Roda o Python do testar-microfone.sh com o microfone falso."""
+    if som is not None:
+        np.save(tmp_path / "som.npy", som.astype(np.float32))
+    (tmp_path / "sounddevice.py").write_text(SOUNDDEVICE, encoding="utf-8")
     texto = (SCRIPTS / "testar-microfone.sh").read_text(encoding="utf-8")
     programa = tmp_path / "programa.py"
-    programa.write_text(texto.split("<<'PY'\n")[1].split("\nPY\n")[0], encoding="utf-8")
+    programa.write_text(
+        # O /proc/asound de mentira: se há placa não pode depender deste computador.
+        f"import sys\nsys.path.insert(0, {str(SCRIPTS.parent / 'src')!r})\n"
+        "from pathlib import Path\nfrom roboteye.hearing import ganho\n"
+        f"ganho.ASOUND = Path({str(tmp_path / 'asound')!r})\n"
+        + texto.split("<<'PY'\n")[1].split("\nPY\n")[0],
+        encoding="utf-8",
+    )
     pronto = subprocess.run(
         [sys.executable, str(programa), "10", str(SCRIPTS.parent)],
         capture_output=True,
         encoding="utf-8",
-        env={"PYTHONIOENCODING": "utf-8"},
+        env={"PYTHONIOENCODING": "utf-8", "ROBOTEYE_HEARING_DEVICE": "3", **ambiente},
         timeout=60,
     )
-    assert pronto.returncode == 0, pronto.stderr
-    return pronto.stdout
+    assert pronto.stderr == ""
+    return pronto.returncode, pronto.stdout
 
 
-@pytest.mark.parametrize(
-    ("vozDb", "esperado"),
-    [(None, "NAO ESTA CAPTANDO"), (-52, "FRACO"), (-35, "MICROFONE OK")],
-)
-def testOVereditoDoMicrofone(tmp_path: Path, vozDb: float | None, esperado: str) -> None:
+def somDoRobo(vozDb: float | None) -> np.ndarray:
     t = np.arange(10 * 16000) / 16000
     # O zumbido do robô, começando no pico: é aí que o filtro mais estranha.
     som = 0.38 * np.cos(2 * np.pi * 60 * t) + 0.2 * np.cos(2 * np.pi * 120 * t)
@@ -82,4 +105,41 @@ def testOVereditoDoMicrofone(tmp_path: Path, vozDb: float | None, esperado: str)
         # Fala sem parar: quatro sílabas por segundo, todos os segundos iguais.
         silabas = np.sin(2 * np.pi * 4 * t) > 0
         som += silabas * 10 ** (vozDb / 20) * np.sqrt(2) * np.sin(2 * np.pi * 600 * t)
-    assert esperado in veredito(tmp_path, som)
+    return np.clip(som, -1.0, 0.94)  # a placa do robô corta torto
+
+
+@pytest.mark.parametrize(
+    ("vozDb", "esperado"),
+    [
+        (None, "NAO ESTA CAPTANDO"),
+        (-52, "FRACO"),
+        (-35, "MICROFONE OK"),
+        (-6, "ESTOURANDO"),
+    ],
+)
+def testOVereditoDoMicrofone(tmp_path: Path, vozDb: float | None, esperado: str) -> None:
+    codigo, tela = rodar(tmp_path, somDoRobo(vozDb))
+    assert codigo == 0
+    assert esperado in tela
+    assert "Placa USB (48000 Hz)" in tela
+
+
+def testPlacaOcupadaDizParaPararORobo(tmp_path: Path) -> None:
+    (tmp_path / "asound" / "card3" / "pcm0c").mkdir(parents=True)
+    codigo, tela = rodar(tmp_path, somDoRobo(None), OCUPADA="1")
+    assert codigo == 1
+    assert "systemctl stop roboteye" in tela
+
+
+def testSemMicrofoneDizParaLigarUm(tmp_path: Path) -> None:
+    codigo, tela = rodar(tmp_path, None)
+    assert codigo == 1
+    assert "NENHUM MICROFONE" in tela
+
+
+def testOQueEstaNoEnvNaoVaiParaATela(tmp_path: Path) -> None:
+    _, tela = rodar(tmp_path, None, ROBOTEYE_HEARING_DEVICE="segredo")
+    assert "segredo" not in tela
+    _, tela = rodar(tmp_path, None, ROBOTEYE_HEARING_BACKEND="segredo")
+    assert "O .env tem um valor" in tela
+    assert "segredo" not in tela

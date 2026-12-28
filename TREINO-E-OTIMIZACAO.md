@@ -451,7 +451,7 @@ inteira e compara com as linhas de base desta página. As ferramentas, uma a uma
 | consumo parado | `ssh atlas@atlas.local bash -s 30 < scripts/medir-pi.sh` | `roboteye` ≤ ~1,1 GB; CPU ≤ ~50% de um núcleo; `throttled 0x0` |
 | conversa ponta a ponta | `ssh atlas@atlas.local bash -s rotulo < scripts/medir-conversa.sh` | mediana ≤ 2,5 s, pior ≤ 4 s (a Atlas fala em voz alta) |
 | cache | `journalctl -u ollama` → `prompt eval time` | pergunta real lê ≤ ~20 tokens |
-| escuta | `scripts/escuta-treino/avaliar.py` no Pi, `~/escuta-treino` | frase certa ≥ 77%, RAM ≤ 600 MiB |
+| escuta | `scripts/escuta-treino/avaliar.py` no Pi, `~/escuta-treino` | frase certa ≥ 77%, RAM ≤ 600 MiB (os 77% são de antes do filtro de rede atual: medir de novo, com `--rotulo` novo, porque rótulo repetido continua o resultado antigo) |
 | LLM | `scripts/treino/avaliar.py --modelo <m> [--curto]` no Pi | certas ≥ a do modelo em uso, no mesmo critério (atlas-qwen-r2: 64/72 no antigo; no novo, falta medir) |
 | conversa pelo texto | `scripts/treino/bateria.py` no Pi | falta medir a linha de base das 64 perguntas; as 48/56 eram de outra bateria |
 
