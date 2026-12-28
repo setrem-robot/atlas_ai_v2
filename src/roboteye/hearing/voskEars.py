@@ -254,6 +254,11 @@ class VoskEars:
         """Se ha uma frase no meio."""
         return bool(self.parcial)
 
+    @property
+    def soPeloSom(self) -> bool:
+        """Se o nome veio so do som, sem o Vosk o escrever. Ver `nomeSom.py`."""
+        return getattr(self.detector, "soPeloSom", False)
+
     def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
         """Registra quem avisar quando o microfone falta e quando ele volta."""
         self.insistencia.aoMudar = callback

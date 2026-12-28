@@ -136,11 +136,27 @@ class TestJuntos:
         roteiro = [("parcial", ""), ("parcial", "a cruz"), ("parcial", "a cruz"), ("fim", "")]
         assert ouvir(roteiro, [NAO, SIM, SIM]) == ["nome", "sumiu"]
 
+    def testSozinhoAvisaDeNovoQuandoOVoskEscreve(self) -> None:
+        """O segundo aviso é o que arma o "Oi?"; a face não vira duas vezes."""
+        ouvido, _ = montar([SIM])
+        so: list[bool] = []
+        ouvido.aoOuvirONome(lambda: so.append(ouvido.soPeloSom))
+        escutar(ouvido, [], [("parcial", ""), *PERGUNTA])
+        assert so == [True, False]
+
+    @pytest.mark.parametrize("notas", [None, [NAO, TALVEZ], [NAO, SIM]])
+    def testComOVoskJuntoOAvisoEUmSo(self, notas) -> None:
+        ouvido, _ = montar(notas)
+        so: list[bool] = []
+        ouvido.aoOuvirONome(lambda: so.append(ouvido.soPeloSom))
+        escutar(ouvido, [], PERGUNTA)
+        assert so == [False]
+
     def testNotaMediaSemOVoskNaoAcorda(self) -> None:
         assert ouvir([("parcial", "um")] * 3 + [("fim", "um")], [TALVEZ] * 3) == ["um"]
 
     def testCadaFraseValeDeNovo(self) -> None:
-        assert ouvir(PERGUNTA * 2, [SIM] * 10).count("nome") == 2
+        assert ouvir(PERGUNTA * 2, [TALVEZ] * 10).count("nome") == 2
 
     def testONomeQuePassouNaoViraAFaceDeNovo(self, monkeypatch) -> None:
         """Só "Atlas" fecha a frase em 0,5 s, com a nota dele ainda alta."""
@@ -158,6 +174,28 @@ class TestJuntos:
         assert ouvir(roteiro, notas) == ["nome", "atlas", "atlântico"]
 
 
+class TestOi:
+    """Sozinho o som só vira a face; quem arma o "Oi?" é o nome escrito pelo Vosk."""
+
+    def chamar(self, *soPeloSom: bool):
+        ouvindo, _, _, app = conversar([])
+        for so in soPeloSom:
+            app.ears.soPeloSom = so
+            app.aoOuvirONome()
+        armado = app.chamado is not None
+        app.cancelarPergunta()
+        return ouvindo, armado
+
+    def testSozinhoViraAFaceSemArmar(self) -> None:
+        assert self.chamar(True) == ([True], False)
+
+    def testOVoskEscreveuDepoisArmaSemVirarDeNovo(self) -> None:
+        assert self.chamar(True, False) == ([True], True)
+
+    def testComOVoskArmaNaHora(self) -> None:
+        assert self.chamar(False) == ([True], True)
+
+
 class TestFalha:
     @pytest.mark.parametrize("quando", [0, 1, 2])
     def testErroNoMeioSegueSoComOVosk(self, quando, caplog) -> None:
@@ -170,7 +208,7 @@ class TestFalha:
         ]
 
     def testErroDepoisDeReagirNaoReageDeNovo(self) -> None:
-        assert ouvir(PERGUNTA, [SIM, RuntimeError("x")]) == ["nome", "atlas que horas são"]
+        assert ouvir(PERGUNTA, [NAO, SIM, RuntimeError("x")]) == ["nome", "atlas que horas são"]
 
     def testSemOModeloFicaOVosk(self, tmp_path, caplog) -> None:
         with caplog.at_level(logging.WARNING):

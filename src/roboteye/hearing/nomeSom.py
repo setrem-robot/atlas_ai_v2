@@ -118,32 +118,49 @@ class NomeConferido:
         #: Quando o Vosk escreveu o nome nesta frase; None se ainda não escreveu.
         self.escrito: float | None = None
         self.ouvi = False
+        #: O som ouviu e o Vosk ainda não escreveu. Pode ser engano: a face vira, mas
+        #: ninguém diz "Oi?" (`Application.aoOuvirONome`).
+        self.soPeloSom = False
 
     def ouvir(self, bloco: bytes) -> bool:
+        """Verdadeiro quando ouve o nome; e outra vez se foi só o som e o Vosk o escrever."""
         escreveu = self.noParcial.ouvir(bloco)
-        if self.som is None:
-            return escreveu and not self.ouvi
         self.agora += len(bloco) / 32000  # int16 a 16 kHz
         if escreveu:
             self.escrito = self.agora
+        certeza = self.medir(bloco)
+        if self.soPeloSom:
+            self.soPeloSom = not escreveu
+            return escreveu
+        if self.ouvi or not self.noParcial.alvo:
+            return False
+        self.ouvi = certeza or self.confirmado()
+        self.soPeloSom = self.ouvi and self.escrito is None
+        return self.ouvi
+
+    def medir(self, bloco: bytes) -> bool:
+        """Guarda as notas do bloco e diz se alguma basta sem o Vosk."""
+        if self.som is None:
+            return False
         try:
             novas = self.som.notas(bloco)
         except Exception as exc:
             logger.warning("detector do nome falhou; sigo so com o vosk: %s", exc)
             self.som = None
-            return self.escrito is not None and not self.ouvi
+            return False
         if self.agora < self.restoAte:
-            novas = []
+            return False
         self.notas.extend((self.agora, nota) for nota in novas)
         while self.notas and self.notas[0][0] < self.agora - ANTES_S - DEPOIS_S:
             self.notas.popleft()
-        if self.ouvi or not self.noParcial.alvo:
-            return False
-        self.ouvi = any(nota > SOZINHA for nota in novas) or self.confirmado()
-        return self.ouvi
+        return any(nota > SOZINHA for nota in novas)
 
     def confirmado(self) -> bool:
-        if self.escrito is None or self.agora > self.escrito + DEPOIS_S:
+        if self.escrito is None:
+            return False
+        if self.som is None:
+            return True  # sem o som, vale o que o Vosk escreveu
+        if self.agora > self.escrito + DEPOIS_S:
             return False
         return any(nota > CONFIRMA for t, nota in self.notas if t >= self.escrito - ANTES_S)
 
@@ -153,6 +170,7 @@ class NomeConferido:
         self.restoAte = self.agora + RESTO_S
         self.escrito = None
         self.ouvi = False
+        self.soPeloSom = False
 
 
 def criarDetector(lerParcial: Callable[[], str], palavra: str, pasta: Path) -> DetectorDoNome:

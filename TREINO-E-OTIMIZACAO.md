@@ -107,7 +107,7 @@ treino nem está no repositório.
 
 `hearing/nomeSom.py`: uma rede pequena confere pelo som o nome que o Vosk
 escreveu no parcial. Sem ela concordar a face não vira; com muita certeza, vira
-sozinha. Se faltar modelo ou `onnxruntime`, ou se ela falhar, fica só o Vosk.
+sozinha, mas aí sem dizer "Oi?" até o Vosk escrever o nome. Se faltar modelo ou `onnxruntime`, ou se ela falhar, fica só o Vosk.
 
 Medido no PC com a classe do robô, em blocos de 30 ms, em 8 vozes que ela não
 ouviu no treino. Cada célula: nome pego / frase parecida que virou a face.
