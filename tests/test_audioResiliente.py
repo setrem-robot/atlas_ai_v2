@@ -771,12 +771,12 @@ def terminou(speaker: Speaker) -> bool:
 
 def testOAcessoAosDispositivosContaComoMudanca(tmp_path, monkeypatch) -> None:
     """O udev libera a placa depois de ela aparecer, e a lista de antes não serve."""
-    no = tmp_path / "pcmC2D0c"
-    no.touch()
-    no.chmod(0)
+    (tmp_path / "pcmC2D0c").touch()
     monkeypatch.setattr(placasMod, "DISPOSITIVOS", tmp_path, raising=False)
+    # Trocado aqui, e nao com chmod: para o root todo arquivo abre.
+    monkeypatch.setattr("os.access", lambda no, modo: False)
     antes = placasMod.retrato()
-    no.chmod(0o600)
+    monkeypatch.setattr("os.access", lambda no, modo: True)
     assert placasMod.retrato() != antes
 
 
