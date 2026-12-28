@@ -44,6 +44,9 @@ CONFIRMA = -3.0
 #: Quanto antes e depois do Vosk a nota ainda fala do mesmo nome, em segundos.
 ANTES_S = 1.0
 DEPOIS_S = 0.5
+#: Depois que a frase fecha, a nota do nome que acabou de passar ainda sai alta. Um
+#: "Atlas" novo leva mais que isto para ser dito.
+RESTO_S = 0.3
 
 
 class SomDoNome:
@@ -110,6 +113,8 @@ class NomeConferido:
         self.som: SomDoNome | None = som
         self.agora = 0.0
         self.notas: deque[tuple[float, float]] = deque()
+        #: Até quando as notas ainda são da frase que fechou.
+        self.restoAte = 0.0
         #: Quando o Vosk escreveu o nome nesta frase; None se ainda não escreveu.
         self.escrito: float | None = None
         self.ouvi = False
@@ -127,6 +132,8 @@ class NomeConferido:
             logger.warning("detector do nome falhou; sigo so com o vosk: %s", exc)
             self.som = None
             return self.escrito is not None and not self.ouvi
+        if self.agora < self.restoAte:
+            novas = []
         self.notas.extend((self.agora, nota) for nota in novas)
         while self.notas and self.notas[0][0] < self.agora - ANTES_S - DEPOIS_S:
             self.notas.popleft()
@@ -142,6 +149,8 @@ class NomeConferido:
 
     def recomecar(self) -> None:
         self.noParcial.recomecar()
+        self.notas.clear()
+        self.restoAte = self.agora + RESTO_S
         self.escrito = None
         self.ouvi = False
 

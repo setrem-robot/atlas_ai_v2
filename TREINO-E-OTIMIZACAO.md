@@ -133,6 +133,10 @@ Ressalvas:
 - CPU, RAM e atraso no Pi: falta medir, com `scripts/medir-nome.py`. No PC, 45 MiB,
   3% de um núcleo e 2,2 ms por nota.
 
+A nota do nome continua alta por uns 0,7 s: sem ignorar os primeiros 0,3 s depois
+que a frase fecha (`RESTO_S`), chamar só "Atlas" virava a face duas vezes em 48 de
+1.080 chamadas. Com isso, nenhuma.
+
 Instalar: `./scripts/baixar-modelo-escuta.sh --nome` (confere o hash; nada é
 baixado no arranque) e `ROBOTEYE_HEARING_NOME_DETECTOR=true` no `.env`.
 

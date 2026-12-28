@@ -15,7 +15,14 @@ from roboteye.config import HearingSettings
 from roboteye.hearing import nomeSom, voskEars
 from roboteye.hearing.factory import createEars
 from roboteye.hearing.nome import NomeNoParcial
-from roboteye.hearing.nomeSom import CONFIRMA, SOZINHA, NomeConferido, SomDoNome, criarDetector
+from roboteye.hearing.nomeSom import (
+    CONFIRMA,
+    RESTO_S,
+    SOZINHA,
+    NomeConferido,
+    SomDoNome,
+    criarDetector,
+)
 from roboteye.hearing.voskEars import VoskEars
 from test_nome import PERGUNTA, VoskFalso, conversar
 
@@ -39,6 +46,8 @@ class SomFalso:
 @pytest.fixture(autouse=True)
 def parcialACadaBloco(monkeypatch) -> None:
     monkeypatch.setattr(voskEars, "PARCIAL_A_CADA", 1)
+    # Os roteiros são de poucos blocos: caberiam inteiros no tempo que se ignora.
+    monkeypatch.setattr(nomeSom, "RESTO_S", 0.0)
 
 
 def montar(notas: list | None) -> tuple[VoskEars, list[str]]:
@@ -132,6 +141,21 @@ class TestJuntos:
 
     def testCadaFraseValeDeNovo(self) -> None:
         assert ouvir(PERGUNTA * 2, [SIM] * 10).count("nome") == 2
+
+    def testONomeQuePassouNaoViraAFaceDeNovo(self, monkeypatch) -> None:
+        """Só "Atlas" fecha a frase em 0,5 s, com a nota dele ainda alta."""
+        monkeypatch.setattr(nomeSom, "RESTO_S", RESTO_S)
+        roteiro = [("parcial", "")] * 12 + [("parcial", "atlas"), ("fim", "atlas")]
+        roteiro += [("parcial", "")] * 20
+        assert ouvir(roteiro, [NAO] * 12 + [SIM] * 9) == ["nome", "atlas"]
+
+    def testNotaVelhaNaoConfirmaNomeNovo(self, monkeypatch) -> None:
+        """Visto pelo Validador: um "atlas" falso do Vosk 0,95 s depois da fala."""
+        monkeypatch.setattr(nomeSom, "RESTO_S", RESTO_S)
+        roteiro = [("parcial", "")] * 12 + [("parcial", "atlas")] * 17 + [("fim", "atlas")]
+        roteiro += [("parcial", "")] * 14 + [("parcial", "atlas")] * 3 + [("fim", "atlântico")]
+        notas = [NAO] * 12 + [SIM] * 20  # alta até 0,6 s depois do nome
+        assert ouvir(roteiro, notas) == ["nome", "atlas", "atlântico"]
 
 
 class TestFalha:
