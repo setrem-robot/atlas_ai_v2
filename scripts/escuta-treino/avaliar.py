@@ -2,10 +2,11 @@
 """Mede um modelo Vosk no banco de testes: WER e acerto de frase, por SNR e tipo.
 
 O áudio passa pelo mesmo caminho do robô (`voskEars.py`): 0,5 s de silêncio de
-partida, o passa-alta de 150 Hz do `microfone.py` e blocos de 30 ms. O ruído é
+partida, o filtro de rede do `zumbido.py` e blocos de 30 ms. O ruído é
 o gravado no microfone do Pi, somado com a relação sinal-ruído medida *depois*
-do passa-alta — abaixo de 150 Hz o ruído do dongle é quase todo zumbido que o
-robô já joga fora, e contá-lo daria SNRs otimistas de mentira.
+do filtro — nos graves o ruído do dongle é quase todo zumbido que o robô já joga
+fora, e contá-lo daria SNRs de mentira. Resultado de antes de 12/2026 usou outro
+filtro: não compare com os novos, nem continue no mesmo rótulo.
 
 Cada linha do resultado guarda a hipótese, para analisar os erros depois.
 Retomável: um resultado já gravado para o mesmo rótulo não é refeito.
@@ -37,8 +38,9 @@ sys.path.insert(0, str(AQUI.parents[1] / "src"))
 sys.path.insert(0, str(AQUI))
 
 from gerar_audio import lerFrases  # noqa: E402
-from roboteye.hearing.microfone import BLOCO, CORTE_GRAVES_HZ, TAXA, PassaAlta  # noqa: E402
+from roboteye.hearing.microfone import BLOCO, TAXA  # noqa: E402
 from roboteye.hearing.voskEars import SILENCIO_DE_PARTIDA_S, limparTexto  # noqa: E402
+from roboteye.hearing.zumbido import FiltroDeRede  # noqa: E402
 
 ANTES_S = 0.6  # ruído antes da fala: no robô o microfone nunca começa mudo
 DEPOIS_S = 1.0  # e depois, para o Vosk fechar a frase pelo silêncio, como lá
@@ -71,7 +73,7 @@ def rms(x: np.ndarray) -> float:
 
 
 def filtrar(x: np.ndarray) -> np.ndarray:
-    return PassaAlta(CORTE_GRAVES_HZ, TAXA).aplicar(x.astype(np.float32))
+    return FiltroDeRede(TAXA).aplicar(x)
 
 
 def montar(fala: np.ndarray, ruido: np.ndarray, snr: str, semente: int) -> np.ndarray:
@@ -82,7 +84,7 @@ def montar(fala: np.ndarray, ruido: np.ndarray, snr: str, semente: int) -> np.nd
     if snr != "limpo":
         inicio = np.random.default_rng(semente).integers(0, len(ruido) - total)
         trecho = ruido[inicio : inicio + total]
-        # A SNR vale na banda que chega ao Vosk, depois do passa-alta.
+        # A SNR vale na banda que chega ao Vosk, depois do filtro.
         ganho = rms(filtrar(fala)) / rms(filtrar(trecho)) / 10 ** (float(snr) / 20)
         sinal = sinal + trecho * ganho
     return filtrar(sinal)
