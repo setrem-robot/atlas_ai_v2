@@ -137,8 +137,27 @@ def testEstourandoDesceUmDegrauNaPlacaDoMicrofone(ouvido, placa, caplog) -> None
 
 
 def testParaDeDescerQuandoParaDeEstourar(ouvido, placa) -> None:
-    ouvido.ouvir(CORTADO, CORTADO, zumbido(0.9, 10), zumbido(0.9, 10))
+    ouvido.ouvir(CORTADO, CORTADO, zumbido(0.7, 10), zumbido(0.7, 10))
     assert placa.ganho == 11
+
+
+def comoNoRobo(ganho: int) -> np.ndarray:
+    """O zumbido medido no robô: 1,5 dB por ponto, e o topo positivo em 0,94.
+
+    Em 13 dá 6,6% acima de 0,90 e 19,4% abaixo de -0,90; em 8, pico de 0,58.
+    """
+    t = np.arange(int(2.1 * TAXA)) / TAXA
+    onda = np.sin(2 * np.pi * 60 * t) + 0.55 * np.sin(2 * np.pi * 120 * t + 2.2)
+    som = 0.383 * 10 ** (1.5 * (ganho - 8) / 20) * onda
+    return np.clip(som, -1, 0.94).astype(np.float32)
+
+
+@pytest.mark.parametrize("lado", [1, -1])
+def testCorteAssimetricoDesceAteSobrarFolga(ouvido, placa, lado) -> None:
+    """O lado positivo corta em 0,94, e contar só o 1,0 parava raspando nele."""
+    for _ in range(8):
+        ouvido.ouvir(lado * comoNoRobo(placa.ganho))
+    assert placa.ganho == 9
 
 
 def testNuncaPassaDoPisoNemRepeteOAviso(ouvido, placa, caplog) -> None:

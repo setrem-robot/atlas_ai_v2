@@ -21,8 +21,13 @@ from roboteye.loggingSetup import getLogger
 
 logger = getLogger(__name__)
 
-#: Amostra daqui para cima conta como cortada.
-TOPO = 0.99
+#: Amostra daqui para cima conta como estourada, para os dois lados.
+#:
+#: Abaixo de 1 porque a placa do robô corta torto (em +0,94 e em -1,00), e para
+#: sobrar lugar para a voz em cima do zumbido. Partindo de 13, com 0,99 a descida
+#: parava em 11, com 4% de uma voz forte ainda cortada; com 0,75 para em 9, quase
+#: sem corte. Mais baixo que isto, quem fala alto já faria o ganho descer.
+TOPO = 0.75
 #: Fração de amostras no topo que já estraga a voz.
 MUITAS = 0.01
 #: O estouro tem de aparecer em todas as janelas seguidas: 2 s ao todo. Numa
