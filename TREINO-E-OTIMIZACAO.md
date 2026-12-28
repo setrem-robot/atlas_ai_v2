@@ -115,19 +115,20 @@ ouviu no treino. Cada célula: nome pego / frase parecida que virou a face.
 | cena | só o Vosk | os dois juntos |
 |---|---|---|
 | limpo | 99% / 12% | 98% / 0% |
-| perto, ruído a 15 dB / 5 dB | 94% / 11%, 81% / 18% | 95% / 2%, 86% / 4% |
-| longe, ruído a 10 dB / 5 dB / 0 dB | 81% / 25%, 66% / 25%, 44% / 22% | 89% / 6%, 78% / 7%, 60% / 2% |
-| zumbido, voz a -20 / -30 / -40 dBFS | 100% / 11%, 99% / 12%, 98% / 13% | 99% / 2%, 97% / 1%, 97% / 2% |
-| zumbido, longe, voz a -30 dBFS | 93% / 19% | 96% / 5% |
-| alarmes em 3,5 h do FLEURS | 24 (6,9 por hora) | 6 (1,7 por hora) |
+| perto, ruído a 15 dB / 5 dB | 95% / 12%, 80% / 18% | 96% / 2%, 89% / 4% |
+| longe, ruído a 10 dB / 5 dB / 0 dB | 82% / 21%, 73% / 24%, 40% / 21% | 92% / 5%, 78% / 6%, 51% / 5% |
+| zumbido, voz a -20 / -30 / -40 dBFS | 99% / 11%, 100% / 12%, 99% / 14% | 99% / 1%, 99% / 4%, 97% / 1% |
+| zumbido, longe, voz a -30 dBFS | 93% / 21% | 94% / 6% |
+| alarmes em 3,5 h do FLEURS | 24 (6,9 por hora) | 3 a 6 (0,9 a 1,7 por hora) |
 
 Ressalvas:
 
 - **O ganho é na reação, não no entendimento.** A frase fechada continua decidida
   pelo texto do Vosk: de longe ela pode virar a face e ainda errar a pergunta.
 - Vozes sintéticas e eco simulado; nenhuma pessoa na sala, nem o microfone do robô.
-- 24 contra 6 alarmes é pouca amostra. Na primeira conta, em lote e com os limiares
-  escolhidos em metade dos dados e medidos na outra, foram 24 contra 4.
+- 24 alarmes contra 3 a 6 é pouca amostra: o número muda com o ponto em que as
+  contas de 80 ms começam. Em outro sorteio de ruído, o nome pego com os dois variou
+  até 7 pontos ("longe a 0 dB": 58%).
 - Os limiares desta tabela (`SOZINHA`, `CONFIRMA`) foram escolhidos nestes mesmos
   dados, e com voz limpa ou zumbido ela perde até 2 pontos.
 - CPU, RAM e atraso no Pi: falta medir, com `scripts/medir-nome.py`. No PC, 45 MiB,
@@ -153,6 +154,18 @@ dos dados de treino, e declara o extrator à parte, como Apache-2.0 do Google. A
 só entra o extrator. A rede do nome foi treinada com 9.000 clipes sintéticos:
 Kokoro (Apache-2.0) e as vozes `cadu` e `faber` do Piper (CC0), com sala, ruído e
 zumbido gerados. Ficaram fora do treino o FLEURS, o ruído do Pi e as vozes do teste.
+
+Refazer, com as vozes e o ruído da escuta (abaixo) mais `kokoro-onnx`, `piper-tts`,
+`edge-tts`, `soundfile`, `scipy` e `torch`; as pastas de trabalho são grandes e
+ficam fora do repositório:
+
+```bash
+S=scripts/escuta-treino; D=<pasta de trabalho>; V=<vosk-pt-atlas>
+python $S/nome_gerar.py --pasta $D --vozes <vozes do Piper> --kokoro <Kokoro v1.0>
+python $S/nome_treinar.py --pasta $D --vosk $V --saida $D/nome-atlas.npz
+python $S/nome_provar.py --pasta $D --vosk $V --ruido <ruido-pi-1.wav> \
+    --fleurs <wavs do FLEURS em 16 kHz> --pesos $D/nome-atlas.npz
+```
 
 ### Onde está
 
