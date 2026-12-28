@@ -96,10 +96,17 @@ class SpeechStarted(Event):
 class SpeechFinished(Event):
     """Todo o audio da resposta terminou de tocar."""
 
+    #: Ela ja esta pensando em outra pergunta: a escuta continua fechada.
+    pensando: bool = False
+
 
 @dataclass(frozen=True, slots=True)
 class ErrorOccurred(Event):
-    """Algo falhou em um subsistema, sem derrubar a aplicacao."""
+    """Algo falhou em um subsistema, sem derrubar a aplicacao.
+
+    `message` e o motivo tecnico, para o log e a pagina. A tela do robo mostra a
+    frase de `core/frases.py`, escolhida por `source`.
+    """
 
     message: str
     source: str = "app"
@@ -118,6 +125,20 @@ class Notice(Event):
 
     message: str
     source: str = "app"
+
+
+@dataclass(frozen=True, slots=True)
+class ConexaoMudou(Event):
+    """O microfone ou a caixa de som sumiu, ou voltou.
+
+    Sai uma vez em cada sentido, por mais que o robo siga tentando. Nao e um
+    `ErrorOccurred`: nao encerra turno nenhum, e a tela precisa da volta para
+    tirar a frase.
+    """
+
+    #: `MICROFONE` ou `CAIXA`, de `core/frases.py`.
+    parte: str
+    ok: bool
 
 
 @dataclass(frozen=True, slots=True)

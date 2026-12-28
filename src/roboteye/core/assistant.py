@@ -18,6 +18,7 @@ from collections.abc import Iterator
 
 from roboteye.core.braveza import Braveza
 from roboteye.core.contas import responder as responderConta
+from roboteye.core.cumprimentos import responder as responderCumprimento
 from roboteye.core.events import (
     AssistantReply,
     ErrorOccurred,
@@ -347,6 +348,7 @@ class Assistant:
                 or responderConta(message)
                 or responderQuantidade(message)
                 or responderHora(message)
+                or responderCumprimento(message)
                 or self.piadas.responder(message, agora)
             )
         if pronta is not None:
@@ -362,7 +364,14 @@ class Assistant:
             logger.info("assistente: %s [pronta]", truncate(pronta))
             return
 
-        self.bus.publish(ThinkingStarted())
+        # Sob o cadeado de `cancelarTurno`: a frase de espera, armada aqui, nao
+        # pode sair depois de um `/parar`. O fim do turno devolve o microfone.
+        with self.turnoLock:
+            if self.cancelado(turno):
+                self.memoryStore.esquecerPergunta()
+                self.speaker.endTurn()
+                return
+            self.bus.publish(ThinkingStarted())
 
         spoken = self.spoken
         ditas: set[str] = set()
@@ -394,6 +403,8 @@ class Assistant:
             spoken.append(sentence)
 
         reply = " ".join(spoken).strip()
+        if reply.endswith((",", ";", ":")):  # o resto da frase nao foi dito
+            reply = reply[:-1] + "."
         if not reply:
             self.memoryStore.esquecerPergunta()
         if self.cancelado(turno):

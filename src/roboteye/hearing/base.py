@@ -68,15 +68,37 @@ class Ouvido(Protocol):
 
 
 @runtime_checkable
-class AvisaSemMicrofone(Protocol):
-    """Ouvido que continua tentando quando o robo liga sem microfone.
+class AvisaDoMicrofone(Protocol):
+    """Ouvido que continua tentando quando falta microfone.
 
     Ele nao encerra a escuta, entao precisa de outro jeito de contar que falta
-    alguma coisa: avisa uma vez, e segue tentando.
+    alguma coisa: avisa `False` uma vez, segue tentando, e avisa `True` na volta.
     """
 
-    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
+    def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
         """Registra quem avisar. `None` desliga."""
+        ...
+
+    def aoOuvirZumbido(self, callback: Callable[[], None] | None) -> None:
+        """Avisa quando ha microfone, e dele so vem ruido da rede eletrica."""
+        ...
+
+
+@runtime_checkable
+class AvisaDoNome(Protocol):
+    """Ouvido que percebe o nome do robo antes de a frase fechar."""
+
+    @property
+    def falando(self) -> bool:
+        """Se ha uma frase no meio."""
+        ...
+
+    def aoOuvirONome(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar. `None` desliga."""
+        ...
+
+    def aoSumirONome(self, callback: Callable[[], None] | None) -> None:
+        """Avisa que o nome apareceu, e a frase acabou sem texto nenhum."""
         ...
 
 

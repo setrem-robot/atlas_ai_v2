@@ -13,6 +13,9 @@ from roboteye.core.normalizePt import normalize as normalizePt
 # que soariam como duas falas separadas.
 _SENTENCE_END = re.compile(r"[.!?…]+[\"')\]]*\s+(?=[^a-záàâãéêíóôõúüç\s])")
 
+# Pausa que a propria voz ja faz no meio da frase. O espaco deixa "2,5" inteiro.
+_PAUSA = re.compile(r"[,;:]\s+")
+
 # Ruidos comuns em saidas de LLM que nao devem ser falados.
 _MARKDOWN_NOISE = re.compile(r"[*_`#]+")
 _EMOJI_AND_SYMBOLS = re.compile(
@@ -70,17 +73,28 @@ def streamSentences(tokens: Iterable[str], *, minChars: int = 24) -> Iterator[st
 
     `min_chars` evita mandar fragmentos minusculos ("Ok.") para o TTS, que
     soariam picotados; frases curtas sao acumuladas com a seguinte.
+
+    A primeira frase sai ja na primeira virgula depois de `minChars`: a resposta
+    tipica e uma frase so, e esperar o ponto era esperar por ela inteira. No
+    ritmo do Pi sao uns 0,8 s a menos de silencio. So a primeira: dai em diante
+    ha audio tocando enquanto o modelo escreve.
     """
     buffer = ""
+    primeira = True
     for token in tokens:
         buffer += token
         while True:
             match = _SENTENCE_END.search(buffer)
+            if primeira:
+                pausa = _PAUSA.search(buffer, minChars - 1)
+                if pausa and (match is None or pausa.end() < match.end()):
+                    match = pausa
             if match is None:
                 break
             candidate = buffer[: match.end()].strip()
             if len(candidate) < minChars:
                 break
+            primeira = False
             buffer = buffer[match.end() :]
             if candidate:
                 yield candidate

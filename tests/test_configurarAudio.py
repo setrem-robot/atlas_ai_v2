@@ -86,7 +86,7 @@ def testMicrofoneSeparadoDaCaixa(som: Som) -> None:
     som.rodar()
     assert som.alvos == ["hw:CARD=Device,DEV=0", "hw:CARD=Mic,DEV=0"]
     chamadas = som.chamadas.read_text()
-    assert "-c 3 sset Mic 80% cap" in chamadas
+    assert "-c 3 sset Mic 50% cap" in chamadas
     assert "-c 2 sset Speaker 85% unmute" in chamadas
 
 

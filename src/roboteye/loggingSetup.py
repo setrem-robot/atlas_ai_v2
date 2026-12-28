@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 import sys
+from pathlib import Path
 
 _CONFIGURED = False
 
@@ -15,6 +18,42 @@ _LEVEL_COLORS = {
     logging.CRITICAL: "\033[1;31m",
 }
 _RESET = "\033[0m"
+
+#: O console do kernel: a mesma tela em que a face desenha. Terminal de SSH e de
+#: desktop (`/dev/pts/N`) não é.
+CONSOLE_DO_ROBO = re.compile(r"/dev/(tty\d+|console)")
+#: Para onde vai o que apareceria nele. Recomeça a cada vez que o robô liga.
+ARQUIVO_DE_LOG = Path.home() / ".cache" / "roboteye" / "roboteye.log"
+
+
+def tirarDaTelaDoRobo(*saidas: int) -> bool:
+    """Manda para o arquivo de log as saídas que cairiam na tela do robô.
+
+    A face cobre o console, mas o que foi escrito nele aparece antes de ela abrir
+    e quando ela fecha. A troca é no descritor, e não no `sys.stderr`: o ALSA, o
+    PortAudio e o Vosk escrevem nele direto, em C. Como serviço não muda nada,
+    porque ali tudo já vai para o journal.
+    """
+    naTela = [saida for saida in saidas if ehConsoleDoRobo(saida)]
+    if not naTela:
+        return False
+    try:
+        ARQUIVO_DE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        arquivo = os.open(ARQUIVO_DE_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError:
+        arquivo = os.open(os.devnull, os.O_WRONLY)
+    sys.stdout.flush()
+    for saida in naTela:
+        os.dup2(arquivo, saida)
+    os.close(arquivo)
+    return True
+
+
+def ehConsoleDoRobo(saida: int) -> bool:
+    try:
+        return CONSOLE_DO_ROBO.fullmatch(os.ttyname(saida)) is not None
+    except (OSError, AttributeError):  # não é terminal, ou é Windows
+        return False
 
 
 class ConsoleFormatter(logging.Formatter):

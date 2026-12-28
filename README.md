@@ -320,6 +320,9 @@ roboteye web                   # página de configuração, para abrir do celula
 roboteye voice ensure          # baixa o que a configuração atual precisa
 ```
 
+No console do próprio robô, o log não aparece na tela: vai para
+`~/.cache/roboteye/roboteye.log`. Como serviço, continua no `journalctl`.
+
 **No chat:**
 
 | Comando | O que faz |
@@ -436,7 +439,7 @@ cada frase. Para desligar, `ROBOTEYE_VOICE_FALLBACK=off`; para fixar outra voz, 
 E a troca **avisa**:
 
 ```
-  ~ [speech] falando pela voz reserva (kokoro): edge indisponivel
+  ~ Minha voz mudou um pouco
 ```
 
 Isso não é cosmético. A reserva é do mesmo idioma e do mesmo gênero, então soa
@@ -796,6 +799,10 @@ Ele encontra a placa (preferindo uma **USB** sobre o HDMI), aponta o sistema par
 ela, sobe o volume e o ganho do microfone, e guarda os níveis para o próximo
 arranque. `--mostrar` lista o que existe sem mudar nada; `--card N` força uma
 placa; `--hdmi` insiste no HDMI.
+
+Se mesmo assim o microfone estourar por uns 2 s seguidos, o robô baixa o ganho da
+placa dele sozinho, um degrau por vez, e anota no log. Ele nunca sobe: para subir,
+rode o script de novo.
 
 Três coisas que ele resolve e que custam horas quando feitas à mão:
 

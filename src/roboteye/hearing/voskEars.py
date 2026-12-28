@@ -59,17 +59,18 @@ from pathlib import Path
 import numpy as np
 
 from roboteye.hearing.base import HearingError, Transcricao
+from roboteye.hearing.ganho import VigiaDoEstouro
 from roboteye.hearing.microfone import (
     BLOCO,
-    CORTE_GRAVES_HZ,
     SEM_AUDIO_S,
     TAXA,
     CapturaParou,
     Insistencia,
-    PassaAlta,
     negociarTaxa,
     reduzir,
 )
+from roboteye.hearing.nome import DetectorDoNome, NomeNoParcial
+from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.placas import placas
 
@@ -120,6 +121,13 @@ def confiancaMedia(resultado: dict) -> float | None:
     return sum(notas) / len(notas) if notas else None
 
 
+#: De quantos em quantos blocos de 30 ms perguntar o que o Vosk já entendeu.
+#:
+#: Cada pergunta refaz a busca da melhor frase, e no Pi a CPU é disputada. A cada
+#: 90 ms o nome espera no máximo 60 a mais, dentro da meta de reagir em 300.
+PARCIAL_A_CADA = 3
+
+
 class VoskEars:
     """Ouve o microfone e devolve o que foi dito, em português."""
 
@@ -133,6 +141,8 @@ class VoskEars:
         taxa: int = TAXA,
         medirConfianca: bool = False,
         resolver: Callable[[], str | int | None] | None = None,
+        palavra: str = "",
+        criarDetector: Callable[[VoskEars], DetectorDoNome] | None = None,
     ) -> None:
         self.modelPath = modelPath
         self.device = device
@@ -140,7 +150,9 @@ class VoskEars:
         self.resolver = resolver
         self.geracao = placas.geracao
         self.insistencia = Insistencia()
-        self.callbackSemMicrofone: Callable[[str], None] | None = None
+        self.vigia = VigiaDoZumbido()
+        self.queixasDoGanho: set[str] = set()
+        self.aoTerZumbido: Callable[[], None] | None = None
         self.taxa = taxa
         #: Pede ao Vosk a confianca de cada palavra. Desligado ate ser medido no
         #: Pi com audio real: o custo cai no fechamento da frase.
@@ -150,6 +162,16 @@ class VoskEars:
         self.pausado = threading.Event()
         self.fechado = threading.Event()
         self.callbackFimFrase: Callable[[], None] | None = None
+        #: Quem percebe o nome no meio da frase, e quem avisar.
+        self.detector = (
+            criarDetector(self) if criarDetector else NomeNoParcial(lambda: self.parcial, palavra)
+        )
+        self.callbackNome: Callable[[], None] | None = None
+        self.callbackSumiu: Callable[[], None] | None = None
+        #: Se quem espera o nome ja foi avisado nesta frase.
+        self.aviseiDoNome = False
+        #: O que o Vosk ja entendeu da frase que ainda nao fechou.
+        self.parcial = ""
         #: RMS do ultimo bloco do microfone, para a face mostrar que esta ouvindo.
         #: Escrito pela thread de audio e lido pela da face sem cadeado: e um
         #: float so, trocado inteiro, e um quadro atrasado nao se ve.
@@ -219,9 +241,26 @@ class VoskEars:
         """
         self.callbackFimFrase = callback
 
-    def aoFicarSemMicrofone(self, callback: Callable[[str], None] | None) -> None:
-        """Registra quem avisar, uma vez, se o robô ligou sem microfone."""
-        self.callbackSemMicrofone = callback
+    def aoOuvirONome(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar assim que o nome aparece, com a frase ainda aberta."""
+        self.callbackNome = callback
+
+    def aoSumirONome(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem desfaz a reacao, se a frase do nome acabar em nada."""
+        self.callbackSumiu = callback
+
+    @property
+    def falando(self) -> bool:
+        """Se ha uma frase no meio."""
+        return bool(self.parcial)
+
+    def aoMudarMicrofone(self, callback: Callable[[bool], None] | None) -> None:
+        """Registra quem avisar quando o microfone falta e quando ele volta."""
+        self.insistencia.aoMudar = callback
+
+    def aoOuvirZumbido(self, callback: Callable[[], None] | None) -> None:
+        """Registra quem avisar quando o microfone só entrega ruído da rede."""
+        self.aoTerZumbido = callback
 
     # -- escuta ------------------------------------------------------------
     def escutar(self) -> Iterator[Transcricao]:
@@ -243,7 +282,6 @@ class VoskEars:
         except (ImportError, OSError) as exc:
             raise HearingError(f"escuta indisponivel: {exc}") from exc
 
-        primeira = True
         while not self.fechado.is_set():
             try:
                 yield from self.umaCaptura(sd)
@@ -256,12 +294,9 @@ class VoskEars:
             except HearingError as exc:
                 # A placa pode chegar depois: o robô liga sem ela e alguém a
                 # pluga. Desistir aqui o deixava surdo até reiniciar.
-                espera = self.insistencia.caiu(str(exc))
-                if primeira and self.callbackSemMicrofone is not None:
-                    self.callbackSemMicrofone(str(exc))
+                espera = self.insistencia.caiu(str(exc), abrindo=True)
             except Exception as exc:
                 espera = self.insistencia.caiu("falha inesperada na captura", erro=exc)
-            primeira = False
 
             if self.fechado.is_set():
                 return
@@ -269,7 +304,9 @@ class VoskEars:
             # um pedaço de frase velha no começo da próxima.
             self.descartarPendentes()
             # E não um `sleep`: encerrar o robô não pode esperar 15 s por isto.
-            if self.fechado.wait(espera):
+            if placas.aguardar(espera, self.fechado.wait):
+                self.insistencia.recomecar()
+            if self.fechado.is_set():
                 return
             placas.refazer()
 
@@ -282,20 +319,28 @@ class VoskEars:
         """Uma sessão de captura, do `open` até o dispositivo parar."""
         from vosk import KaldiRecognizer
 
-        filtro = PassaAlta(CORTE_GRAVES_HZ, self.taxa)
+        filtro = FiltroDeRede(self.taxa)
+        estouro = VigiaDoEstouro(self.queixasDoGanho)
 
         def alimentar(entrada, quadros, tempo, status) -> None:
             if status:
                 logger.debug("microfone reclamou: %s", status)
             self.insistencia.chegouAudio = True
+            bruto = reduzir(entrada[:, 0], fator)
+            # Também na pausa: parado, o filtro voltaria com um estalo de zumbido.
+            bloco = filtro.aplicar(bruto)
             # Descartar enquanto pausado é o que impede o robô de transcrever a
             # própria voz — e também esvazia a fila, para ele não processar, ao
             # retomar, tudo o que disse enquanto falava.
             if self.pausado.is_set():
                 self.nivel = 0.0
+                estouro.esquecer()
                 return
-            bloco = filtro.aplicar(reduzir(entrada[:, 0], fator))
-            # Depois do passa-alta: e o nivel da voz, nao do ronco da sala.
+            # Como veio da placa: a conversão e o filtro escondem o corte.
+            estouro.medir(entrada[:, 0], taxa)
+            if self.vigia.medir(bruto, bloco, self.taxa) and self.aoTerZumbido is not None:
+                self.aoTerZumbido()
+            # Depois do filtro: e o nivel da voz, nao do ronco da sala.
             self.nivel = float(np.sqrt(np.mean(bloco * bloco))) if bloco.size else 0.0
             # Fila cheia significa que o reconhecimento ficou para trás; perder
             # um bloco (30 ms) é melhor que travar a captura do microfone, e o
@@ -328,7 +373,10 @@ class VoskEars:
             # silêncio nenhum antes da primeira palavra.
             self.prepararOOuvido()
             logger.info("escutando pelo microfone (vosk, decodificando enquanto voce fala)")
-            yield from self.reconhecer(reconhecedor)
+            try:
+                yield from self.reconhecer(reconhecedor)
+            finally:
+                self.esquecerONome()  # o microfone caiu com a frase no meio
 
     @staticmethod
     def paraInt16(bloco: np.ndarray) -> bytes:
@@ -344,9 +392,11 @@ class VoskEars:
     def reconhecer(self, reconhecedor) -> Iterator[Transcricao]:
         """Alimenta o Vosk e entrega cada frase que ele fecha."""
         ultimoBloco = time.monotonic()
+        self.fecharParcial()
+        semParcial = 0
         while not self.fechado.is_set():
-            if placas.pedido:
-                return  # a voz precisa da lista refeita: ver `atender`
+            if placas.chamando(olhar=not self.pausado.is_set()):
+                return  # a lista precisa ser refeita: ver `atender`
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
@@ -354,6 +404,7 @@ class VoskEars:
                 # esse tempo como dispositivo morto reabriria o microfone toda
                 # vez que a Atlas falasse por mais de três segundos.
                 if self.pausado.is_set():
+                    self.insistencia.conferir()
                     ultimoBloco = time.monotonic()
                     continue
                 if time.monotonic() - ultimoBloco > SEM_AUDIO_S:
@@ -366,27 +417,49 @@ class VoskEars:
 
             inicio = time.perf_counter()
             if not reconhecedor.AcceptWaveform(bloco):
+                semParcial += 1
+                if semParcial >= PARCIAL_A_CADA:
+                    semParcial = 0
+                    self.parcial = limparTexto(
+                        json.loads(reconhecedor.PartialResult()).get("partial", "")
+                    )
+                if self.detector.ouvir(bloco) and not self.pausado.is_set():
+                    self.aviseiDoNome = True
+                    self.avisar(self.callbackNome)
                 continue
+            self.fecharParcial()
             resultado = json.loads(reconhecedor.Result())
             texto = limparTexto(resultado.get("text", ""))
             if not texto:
+                self.esquecerONome()
                 continue
+            self.aviseiDoNome = False  # quem recebe a frase decide o resto
             # O som de "terminei de ouvir" sai antes de a frase ser entregue: é
             # o instante em que quem perguntou pode parar de falar.
-            self.avisarQueFechou()
+            self.avisar(self.callbackFimFrase)
             # Só o tempo do último bloco entra na medida: é o custo real de fechar a
             # frase, e a diferença toda para o Whisper, que mede a frase inteira.
             ms = (time.perf_counter() - inicio) * 1000.0
             logger.info("frase fechada pelo vosk em %.0f ms", ms)
             yield Transcricao(texto=texto, ms=ms, confiancaPalavras=confiancaMedia(resultado))
 
-    def avisarQueFechou(self) -> None:
+    def fecharParcial(self) -> None:
+        self.parcial = ""
+        self.detector.recomecar()
+
+    def esquecerONome(self) -> None:
+        """O nome apareceu no parcial, e nenhuma frase veio atras dele."""
+        if self.aviseiDoNome:
+            self.aviseiDoNome = False
+            self.avisar(self.callbackSumiu)
+
+    def avisar(self, callback: Callable[[], None] | None) -> None:
         """Toca quem quis ser avisado, sem deixar o aviso derrubar a escuta."""
-        if self.callbackFimFrase is None:
+        if callback is None:
             return
         try:
-            self.callbackFimFrase()
+            callback()
         except Exception as exc:
             # Um aviso que falha não pode custar a frase que acabou de ser
             # reconhecida: ela é o motivo de tudo isto existir.
-            logger.debug("aviso de fim de frase falhou: %s", exc)
+            logger.debug("aviso da escuta falhou: %s", exc)

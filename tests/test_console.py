@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from roboteye.core.events import (
+    ErrorOccurred,
     EventBus,
     SpeechHeard,
     SpeechStarted,
@@ -25,6 +26,14 @@ class AssistantFake:
 @pytest.fixture
 def console(bus: EventBus) -> ConsoleChat:
     return ConsoleChat(AssistantFake(), bus)
+
+
+def testErroNoTerminalNaoMostraAExcecao(bus, console, capsys) -> None:
+    """Rodado no próprio robô, este terminal fica atrás da face e aparece ao sair."""
+    bus.publish(ErrorOccurred(message="[Errno 111] Connection refused", source="llm"))
+    saida = capsys.readouterr().out
+    assert "Não consegui responder agora" in saida
+    assert "Errno" not in saida
 
 
 class TestEscutaNoTerminal:

@@ -16,6 +16,10 @@ class SpeechError(RuntimeError):
     """Falha ao sintetizar ou reproduzir voz."""
 
 
+class SemCaixa(SpeechError):
+    """A voz foi sintetizada, e nao ha por onde tocar."""
+
+
 @dataclass(frozen=True, slots=True)
 class AudioFormat:
     """Formato do PCM produzido por um motor."""

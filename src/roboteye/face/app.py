@@ -19,6 +19,7 @@ import pygame
 
 from roboteye.core.events import (
     AssistantReply,
+    ConexaoMudou,
     ErrorOccurred,
     Event,
     EventBus,
@@ -31,8 +32,8 @@ from roboteye.core.events import (
     UserMessage,
     queueSubscriber,
 )
+from roboteye.core.frases import FALTAS, fraseDaFalta, fraseDoAviso, fraseDoErro
 from roboteye.core.humor import Animo, elogiou, humorDaFala, riu, xingou
-from roboteye.core.text import truncate
 from roboteye.face.animator import EyeAnimator, EyeFrame
 from roboteye.face.expressions import Expression
 from roboteye.face.layout import EyeLayout
@@ -59,6 +60,8 @@ FPS_REFRESH = 0.25
 CAPTION_TIMEOUT = 12.0
 CAPTION_FADE_IN = 0.25
 CAPTION_FADE_OUT = 1.5
+#: Menos que isto na tela, a frase de "falta o microfone" nao chegou a ser lida.
+FALTA_LIDA_S = 4.0
 
 
 #: Parada, a face so e redesenhada depois de andar isto, em pixels. Ela nunca
@@ -99,6 +102,9 @@ class FaceApp:
 
         self.caption = ""
         self.captionAge = 0.0
+        #: O que esta desplugado, e se a frase disso saiu cedo demais da tela.
+        self.faltas: set[str] = set()
+        self.faltaPendente = False
 
         # Humor (core/humor.py): xingamentos seguidos deixam brava; o ânimo e o
         # humor que dura a conversa e decide a cara de quando nada acontece.
@@ -320,26 +326,46 @@ class FaceApp:
                 self.animator.setActivity(Expression.SPEAKING)
                 self.setCaption(text)
 
-            case SpeechFinished():
-                self.animator.setActivity(None)
+            case SpeechFinished(pensando=pensando):
+                self.animator.setActivity(Expression.THINKING if pensando else None)
 
             case AssistantReply(text=text):
                 self.setCaption(text)
 
-            case ErrorOccurred(message=message):
+            # O `message` dos dois e texto tecnico, e nao entra aqui de
+            # proposito: ver `core/frases.py`. A cara tambem nao fica brava, que
+            # quem esta na frente dela acharia que e com ele.
+            case ErrorOccurred(source=origem):
                 self.animator.setActivity(None)
-                self.animator.setMood(Expression.ANGRY)
-                self.setCaption(f"[{truncate(message, 90)}]")
+                self.setCaption(fraseDoErro(origem))
 
-            case Notice(message=message):
-                # Aviso, nao falha: nada de ficar brava nem de cortar a fala em
-                # curso. So aparece escrito, e a animacao segue como estava.
-                self.setCaption(f"({truncate(message, 90)})")
+            case ConexaoMudou(parte=parte, ok=True):
+                self.faltas.discard(parte)
+                if self.caption in FALTAS.values():
+                    # Sem mexer na idade: e a mesma frase, so que mais curta.
+                    self.caption = fraseDaFalta(self.faltas)
+
+            case ConexaoMudou(parte=parte):
+                self.faltas.add(parte)
+                self.mostrarFalta()
+
+            case Notice(source=origem):
+                # Aviso, nao falha: nao corta a fala em curso.
+                if frase := fraseDoAviso(origem):
+                    self.setCaption(frase)
 
             case Shutdown():
                 self.running = False
 
+    def mostrarFalta(self) -> None:
+        """Diz o que esta desplugado, com a cara que estiver."""
+        self.setCaption(fraseDaFalta(self.faltas))
+        self.faltaPendente = False
+
     def setCaption(self, text: str) -> None:
+        if self.caption in FALTAS.values() and self.captionAge < FALTA_LIDA_S:
+            # A resposta, que sem caixa so existe escrita, passa na frente.
+            self.faltaPendente = True
         self.caption = text
         self.captionAge = 0.0
 
@@ -349,6 +375,8 @@ class FaceApp:
         self.captionAge += dt
         if self.captionAge >= CAPTION_TIMEOUT:
             self.caption = ""
+            if self.faltaPendente:
+                self.mostrarFalta()
 
     def trackFps(self, dt: float, clock: pygame.time.Clock) -> None:
         """Guarda a taxa de quadros que a ajuda mostra."""

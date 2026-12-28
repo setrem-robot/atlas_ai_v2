@@ -25,8 +25,8 @@ energia entre 20 e 150 Hz chegava a ser 40 vezes maior que a da banda da voz —
 zumbido da rede elétrica e do próprio dongle USB, não som da sala. Ele domina o
 RMS, e o efeito prático é que fala e silêncio medem exatamente igual (1,00x de
 separação): nenhum limiar consegue distinguir os dois, e o robô fica surdo com o
-microfone funcionando. Um passa-alta simples resolve, e de quebra limpa o que vai
-para o reconhecimento — nada abaixo de 150 Hz é voz.
+microfone funcionando. O filtro é o de `zumbido.py`, e de quebra ele limpa o que
+vai para o reconhecimento.
 
 **A placa manda na taxa.** O reconhecimento pede 16 kHz, e nem toda placa grava
 nessa taxa: a C-Media deste robô só faz 44,1 e 48 kHz. Normalmente o `plug` do
@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import queue
 import time
 from collections import deque
@@ -55,6 +56,8 @@ from collections.abc import Callable, Iterator
 import numpy as np
 
 from roboteye.hearing.base import HearingError
+from roboteye.hearing.ganho import VigiaDoEstouro
+from roboteye.hearing.zumbido import FiltroDeRede, VigiaDoZumbido
 from roboteye.loggingSetup import getLogger
 from roboteye.speech.placas import placas
 
@@ -66,12 +69,6 @@ TAXA = 16000
 #: Tamanho do bloco lido do microfone: 30 ms. É a resolução com que o silêncio é
 #: medido, e o que define quão fino dá para cortar.
 BLOCO = 480
-
-#: Abaixo disto não há voz — só zumbido de rede, vibração de mesa e ruído do
-#: próprio conversor USB. A voz humana começa perto de 85 Hz nos graves, mas o
-#: que carrega a inteligibilidade (e o que o reconhecimento usa) mora acima de
-#: 300; cortar em 150 tira o zumbido inteiro sem tocar na fala.
-CORTE_GRAVES_HZ = 150.0
 
 #: Quantos blocos seguidos acima do limiar contam como "ainda falando".
 #:
@@ -137,10 +134,24 @@ class Insistencia:
         #: Escrito pela thread do áudio: chegou som nesta abertura. Abrir não
         #: basta como prova, porque uma placa ruim abre e não entrega nada.
         self.chegouAudio = False
+        #: Avisado uma vez quando falta microfone, e outra quando ele volta.
+        self.aoMudar: Callable[[bool], None] | None = None
+        self.avisei = False
 
-    def caiu(self, motivo: str, *, erro: Exception | None = None) -> float:
-        """Anota uma falha e devolve quanto esperar antes da próxima tentativa."""
+    def avisar(self, ok: bool) -> None:
+        if self.avisei is ok and self.aoMudar is not None:
+            self.aoMudar(ok)
+        self.avisei = not ok
+
+    def caiu(self, motivo: str, *, erro: Exception | None = None, abrindo: bool = False) -> float:
+        """Anota uma falha e devolve quanto esperar antes da próxima tentativa.
+
+        `abrindo` diz que nem abriu. Um microfone que só engasgou volta na
+        tentativa seguinte, e por isso não merece aviso na tela.
+        """
         self.conferir()
+        if abrindo or self.caida:
+            self.avisar(False)
         self.chegouAudio = False
         nivel = logging.DEBUG if self.caida else logging.WARNING
         logger.log(nivel, "sem microfone (%s); sigo tentando", motivo, exc_info=erro)
@@ -149,11 +160,16 @@ class Insistencia:
         self.espera = min(espera * 2.0, ESPERA_MAXIMA_S)
         return espera
 
+    def recomecar(self) -> None:
+        """Uma placa entrou ou saiu: vale tentar depressa de novo."""
+        self.espera = ESPERA_INICIAL_S
+
     def conferir(self) -> None:
         """Se o som voltou a chegar, a próxima queda recomeça da espera curta."""
         if not self.chegouAudio:
             return
         self.espera = ESPERA_INICIAL_S
+        self.avisar(True)
         if self.caida:
             self.caida = False
             logger.info("o microfone voltou")
@@ -209,39 +225,6 @@ def reduzir(bloco: np.ndarray, fator: int) -> np.ndarray:
     return bloco[:n].reshape(-1, fator).mean(axis=1)
 
 
-class PassaAlta:
-    """Filtro de primeira ordem, aplicado bloco a bloco.
-
-    Guarda o estado entre blocos porque o áudio chega em pedaços: reiniciar o
-    filtro a cada bloco produziria um degrau de 30 em 30 ms, que é exatamente o
-    tipo de coisa que o detector de fala leria como alguém falando.
-    """
-
-    def __init__(self, corteHz: float, taxa: int) -> None:
-        rc = 1.0 / (2.0 * np.pi * corteHz)
-        dt = 1.0 / taxa
-        self.a = rc / (rc + dt)
-        self.xAnterior = 0.0
-        self.yAnterior = 0.0
-
-    def aplicar(self, bloco: np.ndarray) -> np.ndarray:
-        # y[n] = a * (y[n-1] + x[n] - x[n-1]) — a forma padrão do passa-alta RC
-        # discreto. Em Python puro seria lento demais para 16 000 amostras por
-        # segundo; o `lfilter` do numpy não existe, então a recorrência vai num
-        # laço sobre o bloco, que a 480 amostras é barato.
-        a = self.a
-        saida = np.empty_like(bloco)
-        y = self.yAnterior
-        xAnt = self.xAnterior
-        for i, x in enumerate(bloco):
-            y = a * (y + x - xAnt)
-            xAnt = x
-            saida[i] = y
-        self.yAnterior = float(y)
-        self.xAnterior = float(xAnt)
-        return saida
-
-
 class Microfone:
     """Escuta e entrega um trecho de áudio por frase falada."""
 
@@ -260,11 +243,13 @@ class Microfone:
         self.resolver = resolver
         self.geracao = placas.geracao
         self.insistencia = Insistencia()
-        #: Avisado uma vez, se o robô ligou sem microfone.
-        self.callbackSemMicrofone: Callable[[str], None] | None = None
         #: Acima disto conta como fala. None faz medir a sala no arranque.
         self.limiar = limiar if limiar is not None else 0.0
         self.calibrar = limiar is None
+        #: O ganho desceu, e o limiar medido antes ficou alto demais. Um limiar
+        #: escolhido na configuração não é remedido.
+        self.remedir = False
+        self.limiarFixo = limiar is not None
         #: Silêncio que fecha a frase. Ver o comentário sobre a vírgula.
         self.silencio = int(silencioS * TAXA / BLOCO)
         #: Curto demais é ruído — uma porta, uma cadeira, uma tosse.
@@ -281,7 +266,10 @@ class Microfone:
         #: Ver `AvisaAoFecharFrase` em `hearing/base.py`.
         self.callbackFimFrase: Callable[[], None] | None = None
 
-        self.filtro = PassaAlta(CORTE_GRAVES_HZ, TAXA)
+        self.filtro = FiltroDeRede(TAXA)
+        self.vigia = VigiaDoZumbido()
+        self.queixasDoGanho: set[str] = set()
+        self.aoTerZumbido: Callable[[], None] | None = None
         self.blocos: queue.Queue[np.ndarray | None] = queue.Queue(maxsize=200)
         self.pausado = False
         self.fechado = False
@@ -315,7 +303,6 @@ class Microfone:
         except (ImportError, OSError) as exc:
             raise HearingError(f"microfone indisponivel: {exc}") from exc
 
-        primeira = True
         while not self.fechado:
             try:
                 yield from self.umaCaptura(sd)
@@ -328,20 +315,24 @@ class Microfone:
             except HearingError as exc:
                 # A placa pode chegar depois: o robô liga sem ela e alguém a
                 # pluga. Desistir aqui o deixava surdo até reiniciar.
-                espera = self.insistencia.caiu(str(exc))
-                if primeira and self.callbackSemMicrofone is not None:
-                    self.callbackSemMicrofone(str(exc))
+                espera = self.insistencia.caiu(str(exc), abrindo=True)
             except Exception as exc:
                 espera = self.insistencia.caiu("falha inesperada na captura", erro=exc)
-            primeira = False
 
             if self.fechado:
                 return
             # O que ficou na fila é de antes da queda: entregá-lo agora colaria
             # um pedaço de frase velha no começo da próxima.
             self.descartarPendentes()
-            time.sleep(espera)
+            if placas.aguardar(espera, self.dormir):
+                self.insistencia.recomecar()
+            if self.fechado:
+                return
             placas.refazer()
+
+    def dormir(self, segundos: float) -> bool:
+        time.sleep(segundos)
+        return self.fechado
 
     def descartarPendentes(self) -> None:
         with contextlib.suppress(queue.Empty):
@@ -350,19 +341,27 @@ class Microfone:
 
     def umaCaptura(self, sd) -> Iterator[np.ndarray]:
         """Uma sessão de captura, do `open` até o dispositivo parar."""
+        estouro = VigiaDoEstouro(self.queixasDoGanho, self.ganhoBaixou)
 
         def receber(entrada, quadros, tempo, status) -> None:
             if status:
                 logger.debug("microfone reclamou: %s", status)
             self.insistencia.chegouAudio = True
-            # Enquanto a Atlas fala, tudo o que chega é a própria voz dela.
-            if self.pausado:
-                return
             bloco = reduzir(entrada[:, 0], fator)
             # O filtro entra aqui, antes de tudo: o mesmo áudio limpo é o que
-            # alimenta a medição de energia e o reconhecimento.
+            # alimenta a medição de energia e o reconhecimento. E anda também na
+            # pausa: parado, a volta teria um estalo de zumbido.
+            limpo = self.filtro.aplicar(bloco)
+            # Enquanto a Atlas fala, tudo o que chega é a própria voz dela.
+            if self.pausado:
+                estouro.esquecer()
+                return
+            # Como veio da placa: a conversão e o filtro escondem o corte.
+            estouro.medir(entrada[:, 0], taxa)
+            if self.vigia.medir(bloco, limpo, TAXA) and self.aoTerZumbido is not None:
+                self.aoTerZumbido()
             with contextlib.suppress(queue.Full):
-                self.blocos.put_nowait(self.filtro.aplicar(bloco))
+                self.blocos.put_nowait(limpo)
 
         with placas.usando():
             if self.resolver is not None and self.geracao != placas.geracao:
@@ -404,7 +403,10 @@ class Microfone:
         except Exception as exc:
             logger.debug("aviso de fim de frase falhou: %s", exc)
 
-    def medirASala(self) -> bool:
+    def ganhoBaixou(self) -> None:
+        self.remedir = not self.limiarFixo
+
+    def medirASala(self, teto: float = math.inf) -> bool:
         """Escolhe o limiar a partir do ruído que esta sala realmente tem.
 
         Devolve `False` quando não chegou amostra nenhuma — o limiar fica no
@@ -414,6 +416,8 @@ class Microfone:
         condicionado não virar pergunta, baixo o bastante para uma criança
         falando a um metro passar. O piso existe para uma sala anecoica não
         deixar o limiar em zero, onde qualquer estalo acordaria o robô.
+
+        O limiar não passa do `teto`: ao remedir, alguém pode estar falando.
         """
         # A saudacao de arranque fala justamente agora, e falar pausa a escuta —
         # entao os primeiros segundos nao tem bloco nenhum para medir. Esperar
@@ -441,13 +445,15 @@ class Microfone:
                 break
             amostras.append(float(np.sqrt(np.mean(bloco**2))))
 
+        if not amostras and teto < math.inf:
+            return False  # já havia um limiar medido, e ele vale mais que o de emergência
         if not amostras:
             self.limiar = 0.02
             logger.warning("nao consegui medir o ruido da sala; usando 0.02")
             return False
 
         ruido = float(np.percentile(amostras, 95))
-        self.limiar = max(0.015, ruido * 2.5)
+        self.limiar = min(teto, max(0.015, ruido * 2.5))
         logger.info("ruido da sala %.4f; falar comeca em %.4f", ruido, self.limiar)
         return True
 
@@ -463,12 +469,13 @@ class Microfone:
         ultimoBloco = time.monotonic()
 
         while not self.fechado:
-            if placas.pedido:
-                return  # a voz precisa da lista refeita: ver `atender`
+            if placas.chamando(olhar=not self.pausado):
+                return  # a lista precisa ser refeita: ver `atender`
             try:
                 bloco = self.blocos.get(timeout=0.5)
             except queue.Empty:
                 if self.pausado:
+                    self.insistencia.conferir()
                     # A Atlas está falando, e enquanto ela fala a captura
                     # descarta o que chega — é a própria voz dela. Não há bloco
                     # a esperar, então o relógio do vigia **não pode correr**:
@@ -485,6 +492,15 @@ class Microfone:
             self.insistencia.conferir()
             if bloco is None:
                 break
+
+            # Só com som chegando e ela calada: medir durante uma resposta longa
+            # não pega áudio nenhum. Se mesmo assim falhar, tenta de novo depois.
+            if self.remedir and not falando and not self.pausado:
+                self.remedir = False
+                if not self.medirASala(teto=self.limiar):
+                    self.remedir = True
+                ultimoBloco = time.monotonic()
+                continue
 
             temVoz = float(np.sqrt(np.mean(bloco**2))) > self.limiar
 

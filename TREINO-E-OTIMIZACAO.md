@@ -76,6 +76,33 @@ No Pi (`avaliar.py` rodando lá, SNR 10): `atlas-0.3-leg0.5` 79,3% de frases,
 `voskEars.limparTexto` tira as marcas de ruído (`[unk]`, e o `<UNK>` que o
 grande escreve) antes de a frase chegar ao LLM.
 
+### O nome e o fim da fala (27/12/2026, no PC)
+
+Medido no `vosk-pt-atlas` com o filtro de zumbido, 18 jeitos de chamar e 35
+frases que não chamam, em 7 vozes sintéticas. "Longe" é eco simulado.
+
+| cena | nome pego | frase parecida que acordou |
+|---|---|---|
+| limpo | 98% | 2% |
+| perto, ruído a 15 dB / 5 dB | 90% / 72% | 4% / 7% |
+| longe, ruído a 10 / 5 / 0 dB | 78% / 61% / 33% | 15% / 13% / 11% |
+
+Alarme à toa em 3,5 h de fala lida (FLEURS): 1 por hora na frase fechada e 7
+por hora no parcial, que é o que vira a face.
+
+O silêncio que fecha a frase (`conf/model.conf`, regras 2 e 3) **fica em 0,5 e
+1,0 s**. Encurtar poupa 0,3 s e corta quem para para pensar:
+
+| regras 2 e 3 | espera depois da pergunta | cortadas com pausa de 0,5 s / 0,7 s |
+|---|---|---|
+| **0,5 e 1,0 s** | 1,26 s | 4% / 12% |
+| 0,5 e 0,7 s | 0,96 s | 12% / 63% |
+| 0,35 e 0,5 s | 0,78 s | 62% / 90% |
+
+Áudio de fala alheia: [FLEURS](https://huggingface.co/datasets/google/fleurs),
+parte de teste em pt_br, Google, licença CC BY 4.0. Só para medir: não entrou em
+treino nem está no repositório.
+
 ### Onde está
 
 - Release **[`vosk-pt-atlas-v1`](https://github.com/setrem-robot/atlas_ai_v2/releases/tag/vosk-pt-atlas-v1)**:

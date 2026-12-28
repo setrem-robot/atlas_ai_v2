@@ -168,6 +168,11 @@ class FallbackEngine:
         )
         self.block()
 
+    def vozes(self) -> tuple[TTSEngine, TTSEngine]:
+        """A voz que falaria agora, e a reserva."""
+        emUso = self.primary if time.monotonic() >= self.blockedUntil else self.backup
+        return emUso, self.backup
+
     # -- quarentena ---------------------------------------------------------
     def available(self) -> bool:
         disponivel = time.monotonic() >= self.blockedUntil

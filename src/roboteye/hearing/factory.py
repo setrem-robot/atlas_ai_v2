@@ -35,6 +35,7 @@ def createEars(settings: HearingSettings) -> Ouvido | None:
 
             return VoskEars(
                 settings.modelPath / settings.voskModel,
+                palavra=settings.wakeWord,
                 device=resolverEntrada(settings.device),
                 resolver=lambda: resolverEntrada(settings.device),
             )

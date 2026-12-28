@@ -181,3 +181,8 @@ def risada(formato: AudioFormat | None = None) -> tuple[SpeechChunk, ...]:
     """
     formato = formato or AudioFormat(sampleRate=TAXA, channels=1, sampleWidth=2)
     return (SpeechChunk(audio=pcmDaRisada(formato.sampleRate, formato.channels), format=formato),)
+
+
+def mudo() -> tuple[SpeechChunk, ...]:
+    """Um instante de silêncio, para saber se a caixa de som está lá."""
+    return (SpeechChunk(audio=silencio(0.05).tobytes(), format=AudioFormat(sampleRate=TAXA)),)

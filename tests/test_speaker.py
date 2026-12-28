@@ -9,7 +9,7 @@ import pytest
 
 from roboteye.core.events import ErrorOccurred, SpeechFinished, SpeechStarted
 from roboteye.speech.base import AudioFormat, SpeechChunk, SpeechError
-from roboteye.speech.speaker import MAX_BATCH_CHARS, Speaker, Utterance, antecipar
+from roboteye.speech.speaker import MAX_BATCH_CHARS, Speaker, Utterance, antecipar, fatias
 
 FORMATO = AudioFormat(sampleRate=22050, channels=1, sampleWidth=2)
 
@@ -146,10 +146,10 @@ class TestSpeaker:
         Juntar o que já está na fila também soa melhor: o motor entoa a passagem
         de uma frase para a outra em vez de produzir duas leituras coladas.
         """
-        speaker = makeSpeaker()
-        speaker.start()
+        speaker = makeSpeaker(start=False)
         speaker.say("Primeira frase.")
         speaker.say("Segunda frase.")
+        speaker.start()
 
         assert speaker.waitUntilIdle(timeout=5)
         assert engine.spoken == ["Primeira frase. Segunda frase."]
@@ -169,6 +169,30 @@ class TestSpeaker:
         assert speaker.waitUntilIdle(timeout=5)
 
         assert engine.spoken == ["Sozinha.", "Depois."]
+
+    def testSoAPrimeiraFraseDoTurnoNaoEsperaOLote(self, makeSpeaker, monkeypatch) -> None:
+        """Esperar 0,25 s pela segunda atrasava o começo de toda resposta no Pi."""
+        speaker = makeSpeaker(start=False)
+        esperou: list[bool] = []
+        batch = speaker.batch
+
+        def anotando(first: Utterance, *, esperar: bool = True) -> Utterance:
+            esperou.append(esperar)
+            return batch(first, esperar=esperar)
+
+        monkeypatch.setattr(speaker, "batch", anotando)
+        monkeypatch.setattr(speaker, "adiantar", lambda geracao: None)
+        speaker.start()
+        for fim in (speaker.endTurn, speaker.interrupt, speaker.endTurn):
+            speaker.say("Primeira.")
+            assert speaker.waitUntilIdle(5)
+            speaker.say("Segunda.")
+            assert speaker.waitUntilIdle(5)
+            fim()
+            speaker.idle.clear()
+            speaker.sinalizar(())  # so para o fim do turno ja ter passado
+            assert speaker.waitUntilIdle(5)
+        assert esperou == [False, True] * 3
 
     def testOLoteParaNoFimDoTurno(self, makeSpeaker, engine, recorder) -> None:
         """Duas respostas seguidas não podem virar uma fala só."""
@@ -204,6 +228,92 @@ class TestSpeaker:
         assert speaker.waitUntilIdle(timeout=10)
         assert len(engine.spoken) > 1, "juntou tudo e atrasaria o inicio da fala"
         assert all(len(fala) <= MAX_BATCH_CHARS + 80 for fala in engine.spoken)
+
+
+class TestAFraseInteiraNaoPrendeOLocutor:
+    """O Piper devolve a frase toda num bloco, e escrevê-lo bloqueia até ela acabar."""
+
+    FRASE = "uma frase de um segundo e pouco para caber em varias fatias" * 4
+
+    def testAProximaESintetizadaEnquantoEstaToca(self, makeSpeaker, engine, sink) -> None:
+        speaker = makeSpeaker(start=False)
+        tocando: list[list[str]] = []
+
+        def write(audio: bytes) -> None:
+            tocando.append(list(engine.spoken))
+            if len(tocando) == 1:
+                speaker.say("a seguinte")  # o modelo a escreve no meio desta
+            time.sleep(0.02)
+
+        sink.write = write
+        speaker.say(self.FRASE)
+        speaker.start()
+        assert speaker.waitUntilIdle(5)
+        fatiasDaPrimeira = len(self.FRASE) * 100 // 2205
+        assert "a seguinte" in tocando[fatiasDaPrimeira - 1], "só sintetizou no silêncio"
+
+    def testInterromperParaNoMeioDaFrase(self, makeSpeaker, sink) -> None:
+        speaker = makeSpeaker(start=False)
+        escrito: list[int] = []
+
+        def write(audio: bytes) -> None:
+            escrito.append(len(audio))
+            if len(escrito) == 2:
+                speaker.interrupt()
+
+        sink.write = write
+        speaker.say(self.FRASE)
+        speaker.start()
+        assert speaker.waitUntilIdle(5)
+        speaker.close()
+        assert len(escrito) == 2
+
+    def testAsFatiasSaoOAudioInteiroEmQuadrosInteiros(self) -> None:
+        audio = bytes(range(256)) * 100
+        for canais in (1, 2):
+            formato = AudioFormat(sampleRate=22050, channels=canais, sampleWidth=2)
+            partes = list(fatias(SpeechChunk(audio=audio, format=formato)))
+            assert b"".join(partes) == audio
+            assert all(len(p) % (2 * canais) == 0 for p in partes)
+
+
+def testInterromperNaoLevaOSinalJunto(makeSpeaker, engine, sink) -> None:
+    """Quem pergunta interrompe a fala: o "peguei sua pergunta" saía cortado sempre."""
+    speaker = makeSpeaker(start=False)
+    speaker.sinalizar((bloco(7),))
+    speaker.interrupt()
+    speaker.start()
+    assert speaker.waitUntilIdle(5)
+    assert bytes(sink.written) == bloco(7).audio
+
+    speaker.say("esta sim é cortada")
+    speaker.interrupt()
+    assert speaker.waitUntilIdle(5)
+    assert sink.stops == 1
+
+
+def testFalaQueEntraJuntoComOSinalAindaECortada(makeSpeaker, engine) -> None:
+    """A fala chega de outra thread bem quando o sinal olha se há silêncio."""
+    speaker = makeSpeaker(start=False)
+    falar = threading.Thread(target=speaker.say, args=("esta tem de ser cortada",))
+    olhar = speaker.idle.is_set
+
+    def olharDevagar() -> bool:
+        calado = olhar()
+        falar.start()
+        falar.join(0.2)
+        return calado
+
+    speaker.idle.is_set = olharDevagar
+    speaker.sinalizar((bloco(7),))
+    speaker.idle.is_set = olhar
+    falar.join()
+    speaker.interrupt()
+    speaker.start()
+    speaker.endTurn()
+    speaker.idle.clear()
+    assert speaker.waitUntilIdle(5)
+    assert engine.spoken == []
 
 
 class TestOSilencioSoValeQuandoAcabou:

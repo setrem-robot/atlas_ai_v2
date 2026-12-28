@@ -83,6 +83,13 @@ class TestAssistant:
         assert recorder.waitFor(SpeechFinished, timeout=10)
         assert len(entregues) == 2, f"esperava 2 frases, recebi {entregues}"
 
+    def testRespostaCortadaNaVirgulaNaoFicaPendurada(self, makeAssistant, makeLlm) -> None:
+        """O laço cai logo depois do trecho solto: o histórico fecha com ponto."""
+        llm = makeLlm("Um bolo de chocolate com leite, um bolo de chocolate com leite.")
+        assistant, _ = makeAssistant(llm)
+        assistant.handleTurn("olá")
+        assert assistant.memory.buildPrompt()[-1].content == "Um bolo de chocolate com leite."
+
     def testPerguntaDoUsuarioChegaAoModelo(self, makeAssistant, makeLlm, recorder) -> None:
         llm = makeLlm("Uma resposta suficientemente longa para o teste.")
         assistant, _ = makeAssistant(llm)

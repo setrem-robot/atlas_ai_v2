@@ -21,10 +21,15 @@ testes cercam.
 from __future__ import annotations
 
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
+from roboteye import app as appMod
 from roboteye.app import Application
+from roboteye.config import FaceSettings
+from roboteye.core.assistant import Assistant
 from roboteye.core.events import (
     ErrorOccurred,
     EventBus,
@@ -32,6 +37,10 @@ from roboteye.core.events import (
     SpeechStarted,
     ThinkingStarted,
 )
+from roboteye.face.app import FaceApp
+from roboteye.llm.memory import ConversationMemory
+from roboteye.speech import speaker as speakerMod
+from roboteye.speech.speaker import Speaker
 
 
 class OuvidoFalso:
@@ -60,9 +69,40 @@ class OuvidoFalso:
     def close(self) -> None: ...
 
 
+@pytest.mark.parametrize("modo", ["runFace", "runInteractive"])
+def testAFaceNasceAntesDosAvisosDoArranque(monkeypatch, modo) -> None:
+    """A falta do microfone sai uma vez: dita antes da face, ninguém a veria."""
+    ordem: list[str] = []
+
+    class Face:
+        def __init__(self, *_, **__) -> None:
+            ordem.append("face")
+
+        def run(self) -> None: ...
+
+    console = SimpleNamespace(startBackground=lambda: None, stop=lambda: None)
+    monkeypatch.setattr(appMod, "FaceApp", Face)
+    monkeypatch.setattr(appMod, "ConsoleChat", lambda *_: console)
+    robo = SimpleNamespace(
+        settings=SimpleNamespace(face=SimpleNamespace(enabled=True)),
+        bus=EventBus(),
+        envelope=None,
+        assistant=None,
+        nivelDoOuvido=None,
+        start=lambda: ordem.append("arranque"),
+        shutdown=lambda: None,
+    )
+    getattr(Application, modo)(robo)
+    assert ordem == ["face", "arranque"]
+
+
 class LocutorFalso:
     calado = True
     fimsDeTurno = 0
+
+    def esperarResposta(self) -> None: ...
+
+    def desistirDaEspera(self) -> None: ...
 
     def sinalizar(self, chunks) -> None: ...
 
@@ -98,7 +138,35 @@ def app(bus: EventBus):
     aplicacao.cancelarDestravamento()
 
 
+class TestAFraseDeEsperaNaoEntraNoMicrofone:
+    def anotar(self, app) -> list[str]:
+        ordem: list[str] = []
+        app.ears.pausar = lambda: ordem.append("pausa")
+        app.ears.retomar = lambda: ordem.append("retoma")
+        app.speaker.esperarResposta = lambda: ordem.append("arma")
+        app.speaker.desistirDaEspera = lambda: ordem.append("desarma")
+        return ordem
+
+    def testSoArmaDepoisDeFecharOMicrofone(self, app, bus: EventBus) -> None:
+        ordem = self.anotar(app)
+        bus.publish(ThinkingStarted())
+        assert ordem == ["pausa", "arma"]
+
+    def testNoErroDesarmaAntesDeReabrir(self, app, bus: EventBus) -> None:
+        ordem = self.anotar(app)
+        bus.publish(ErrorOccurred(message="modelo caiu", source="llm"))
+        assert ordem[0] == "desarma" and ordem[-1] == "retoma"
+
+
 class TestAEscutaParaEnquantoElaPensa:
+    def testFimDaRespostaVelhaNaoAbreOMicrofone(self, app, bus: EventBus) -> None:
+        ordem: list[str] = []
+        app.ears.retomar = lambda: ordem.append("retoma")
+        bus.publish(SpeechFinished(pensando=True))
+        assert ordem == []
+        bus.publish(SpeechFinished())
+        assert ordem == ["retoma"]
+
     def testPensarCalaOMicrofone(self, app, bus: EventBus) -> None:
         bus.publish(ThinkingStarted())
         assert app.ears.pausado, "o reconhecimento continuaria roubando os núcleos"
@@ -287,3 +355,72 @@ class TestOAvisoDaPersonaGrande:
     def testNumaMaquinaDeMesaAMesmaPersonaNaoAssusta(self, caplog) -> None:
         """Um aviso que aparece onde não dói ensina a ser ignorado."""
         assert self.avisos(caplog, caracteres=7198, noPi=False) == []
+
+
+class TestPararComUmaPerguntaNaFila:
+    """A pensa, B chega pelo app, e alguém dá /parar: nada mais pode sair."""
+
+    def testSemFraseDeEsperaEComAEscutaDeVolta(
+        self, app, bus: EventBus, recorder, sink, engine, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(speakerMod, "ESPERA_S", 0.1)
+        soltarA = threading.Event()
+
+        class Modelo:
+            name = "lento"
+            perguntas = 0
+
+            def streamReply(self, mensagens):
+                self.perguntas += 1
+                soltarA.wait(5)
+                if self.perguntas > 1:
+                    time.sleep(0.5)  # tempo de sobra para a frase de espera
+                yield "Resposta velha. "
+
+            def warmConversation(self, mensagens) -> None: ...
+
+            def close(self) -> None: ...
+
+        modelo = Modelo()
+        locutor = Speaker(engine, sink, bus, language="pt-BR")
+        locutor.espera.trabalhar()
+        # So depois de parar: a frase por A, que demora de verdade, e legitima.
+        ditas: list[int] = []
+        escolher = locutor.espera.escolher
+        monkeypatch.setattr(locutor.espera, "escolher", lambda: ditas.append(1) or escolher())
+        app.speaker = locutor
+        memoria = ConversationMemory("sistema", maxMessages=6)
+        app.assistant = Assistant(
+            llm=modelo, memory=memoria, speaker=locutor, bus=bus, language="pt-BR"
+        )
+        face = FaceApp(FaceSettings(), bus)
+        locutor.start()
+        app.assistant.start()
+        try:
+            app.assistant.submit("me conta uma história comprida")
+            assert recorder.waitFor(ThinkingStarted)
+            app.assistant.submit("e me explica o que é um satélite")
+            app.assistant.interrupt()
+            ditas.clear()
+            soltarA.set()
+            assert esperar(lambda: app.assistant.inbox.empty() and not app.assistant.isBusy)
+            time.sleep(0.4)
+
+            assert ditas == [], "disse uma frase de espera depois do /parar"
+            assert modelo.perguntas == 1
+            assert app.ears.pausado is False, "o microfone nao reabriu"
+            face.handleBusEvents()
+            assert face.animator.activity is None, "a face ficou pensando"
+        finally:
+            soltarA.set()
+            app.assistant.close()
+            locutor.close()
+
+
+def esperar(condicao, prazo: float = 5.0) -> bool:
+    limite = time.monotonic() + prazo
+    while time.monotonic() < limite:
+        if condicao():
+            return True
+        time.sleep(0.01)
+    return False
