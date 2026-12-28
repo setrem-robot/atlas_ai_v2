@@ -6,6 +6,7 @@ na hora de alguém precisar.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -85,11 +86,13 @@ def rodar(tmp_path: Path, som: np.ndarray | None, **ambiente: str) -> tuple[int,
         + texto.split("<<'PY'\n")[1].split("\nPY\n")[0],
         encoding="utf-8",
     )
+    # O Windows não abre o Python sem SYSTEMROOT e USERPROFILE.
+    herdado = {k: v for k, v in os.environ.items() if not k.startswith("ROBOTEYE_")}
     pronto = subprocess.run(
         [sys.executable, str(programa), "10", str(SCRIPTS.parent)],
         capture_output=True,
         encoding="utf-8",
-        env={"PYTHONIOENCODING": "utf-8", "ROBOTEYE_HEARING_DEVICE": "3", **ambiente},
+        env={**herdado, "PYTHONIOENCODING": "utf-8", "ROBOTEYE_HEARING_DEVICE": "3", **ambiente},
         timeout=60,
     )
     assert pronto.stderr == ""
